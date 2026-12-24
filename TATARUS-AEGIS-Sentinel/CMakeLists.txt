@@ -146,6 +146,12 @@ if(MSVC)
     target_compile_options(roh_dream_benchmark PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
 endif()
 
+add_executable(roh_causal_ablation benchmarks/roh_causal_ablation.cpp)
+target_link_libraries(roh_causal_ablation PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(roh_causal_ablation PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
 add_executable(sentinel_testlab testlab/sent_a03_testlab.cpp)
 target_link_libraries(sentinel_testlab PRIVATE sentinel_core)
 if(MSVC)
