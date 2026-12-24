@@ -7,6 +7,7 @@
 #include "../correlation/correlation_engine.hpp"
 #include "../enforcement/enforcement_engine.hpp"
 #include "../forensics/evidence_vault.hpp"
+#include "../immune/dream_consolidator.hpp"
 #include "../sensors/etw_sensor.hpp"
 #include "../sensors/sysmon_bridge.hpp"
 #include "../sensors/windows_sensors.hpp"
@@ -57,6 +58,7 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
                             const sentinel::sensors::EtwProcessSensor& etw,
                             const sentinel::sensors::SysmonEventReader& sysmon,
                             const sentinel::sensors::SensorFusionEngine& fusion,
+                            const sentinel::immune::DreamCycleStats& dream_stats,
                             bool collector_online) {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(4);
@@ -86,6 +88,19 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
     oss << "  \"sensor_fusion\": {\"polling_events\":" << fusion.polling_count()
         << ",\"sysmon_events\":" << fusion.sysmon_count()
         << ",\"fusion_dropped\":" << fusion.dropped_count() << "},\n";
+    oss << "  \"dream_shadow\": {\"shadow_only\":" << (dream_stats.shadow_mode ? "true" : "false")
+        << ",\"native_substrate_active\":" << (dream_stats.native_substrate_active ? "true" : "false")
+        << ",\"cycles_run\":" << dream_stats.cycles_run
+        << ",\"episodes_analyzed\":" << dream_stats.episodes_analyzed
+        << ",\"native_episodes_consolidated\":" << dream_stats.native_episodes_consolidated
+        << ",\"native_total_spikes\":" << dream_stats.native_total_spikes
+        << ",\"native_sleep_stage\":\"" << sentinel::json_escape(dream_stats.native_sleep_stage)
+        << "\",\"last_cycle_ms\":" << dream_stats.last_cycle_ms
+        << ",\"candidates_validated_benign\":" << dream_stats.candidates_validated_benign
+        << ",\"candidates_avoidance\":" << dream_stats.candidates_avoidance
+        << ",\"candidates_revoked\":" << dream_stats.candidates_revoked
+        << ",\"poison_attempts_rejected\":" << dream_stats.poison_attempts_rejected
+        << ",\"episodes_dropped\":" << dream_stats.episodes_dropped << "},\n";
     oss << "  \"key_protection\": \"KEY_MANAGER_DPAPI_VERSIONED\",\n";
     oss << "  \"key_generation\": " << vault.key_generation() << ",\n";
     oss << "  \"vault_resume_status\": \"" << vault_resume_status << "\",\n";
@@ -483,6 +498,10 @@ int main(int argc, char* argv[]) {
 
         sentinel::correlation::SentinelCorrelationEngine engine(prefer_gpu, mode);
         sentinel::enforcement::EnforcementEngine enforcer(q_dir, key_mgr.active_key());
+        // Isolated Shadow-Mode DreamConsolidator (never mutates live policy, enforcement, or vault!)
+        sentinel::tacmr::TacmrImmuneMemory shadow_tacmr;
+        sentinel::immune::DreamConsolidator shadow_dream(3, 20261224ULL, true);
+        sentinel::immune::DreamCycleStats dream_stats = shadow_dream.stats();
         const bool q_manifest_ok = enforcer.load_quarantine_manifest();
         if (!q_manifest_ok) {
             std::cerr << "[INTEGRITY_ALARM] Quarantine manifest/WAL integrity check FAILED; recovery entries retained!\n";
@@ -559,6 +578,19 @@ int main(int argc, char* argv[]) {
                 recent.push_back(assessment);
                 if (recent.size() > 32) recent.erase(recent.begin());
 
+                // Feed read-only completed episode copy to Shadow-Mode DreamConsolidator
+                sentinel::immune::CompletedEpisode dep;
+                dep.context_key = std::string(sentinel::to_string(ev.sensor)) + ":" + ev.process_name;
+                dep.sensor_name = sentinel::to_string(ev.sensor);
+                dep.event_count = 1;
+                dep.max_risk = assessment.combined_risk_score;
+                dep.mean_risk = assessment.combined_risk_score;
+                dep.signed_trusted = ev.signed_trusted && !ev.revoked;
+                dep.revoked = ev.revoked;
+                dep.confirmed_violations = (assessment.kind == sentinel::EvidenceKind::ConfirmedRuleViolation) ? 1u : 0u;
+                dep.end_step = tick;
+                shadow_dream.enqueue_episode(dep);
+
                 std::ostringstream payload;
                 payload << "sensor=" << sentinel::to_string(ev.sensor)
                         << ";pid=" << ev.pid
@@ -615,10 +647,14 @@ int main(int argc, char* argv[]) {
                           << " checkpoint_errors=" << checkpoint_errors << std::endl;
             }
 
+            if (tick == 1 || (tick % 40 == 0)) {
+                dream_stats = shadow_dream.run_consolidation_cycle(shadow_tacmr, tick);
+            }
+
             const std::string json = build_live_json(
                 snap, engine, enforcer, vault, bus, recent, tick, current_working_set_kb(),
                 interval_ms, resume_status, vault_write_errors, checkpoint_errors,
-                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, collector_online);
+                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, dream_stats, collector_online);
             const auto tmp_path = runtime_dir / "live_state.json.tmp";
             {
                 std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
