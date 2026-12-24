@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at": "2026-12-24T10:12:00+01:00",
+  "workspace": "H:\\AI_Secure",
+  "projects": [
+    {
+      "name": "AI-Shield",
+      "present": true,
+      "license": "Apache-2.0",
+      "maturity": "implemented_and_tested_core_pilot_drivers",
+      "capabilities": ["audit_chain", "causal_graph", "policy_engine", "ransomware_detector", "process_consequence_guard", "dns_http_ipv6_preflight", "sha256", "replay", "recovery_vault", "enterprise_rbac"],
+      "driver_signed": false,
+      "integration": "primary_static_core_and_adapter"
+    },
+    {
+      "name": "TATARUS-Research",
+      "present": true,
+      "license": "GPL-3.0",
+      "maturity": "implemented_and_tested",
+      "capabilities": ["nervus_pathway_system", "spiking_neural_network", "physiological_substrate", "tacmr_contextual_memory", "homeostasis_dynamics"],
+      "integration": "direct_core_integration"
+    },
+    {
+      "name": "Tatarus-6",
+      "present": true,
+      "license": "GPL-3.0",
+      "maturity": "implemented_insufficiently_tested_for_security",
+      "capabilities": ["cortex_orchestrator", "imaginatio", "replay"],
+      "integration": "reference_only"
+    },
+    {
+      "name": "Mycelia-Organismic-Cyber-Defense",
+      "present": true,
+      "license": "unspecified",
+      "maturity": "experimental",
+      "capabilities": ["subqg_field_simulation", "opencl_driver", "port_monitor"],
+      "integration": "adapted_clean_opencl_and_cpu_fallback"
+    },
+    {
+      "name": "Mycelia-Security-SDK",
+      "present": true,
+      "license": "unspecified",
+      "maturity": "implemented_partially_experimental",
+      "capabilities": ["ciphercore_noisectrl", "vulkan_compute_shaders", "reference_vectors"],
+      "integration": "experimental_comparison_only"
+    },
+    {
+      "name": "CC_OpenCl_Enterprise",
+      "present": true,
+      "license": "Apache-2.0",
+      "maturity": "implemented_insufficiently_tested",
+      "capabilities": ["opencl_headers", "opencl_c_wrapper"],
+      "integration": "opencl_headers_reference"
+    },
+    {
+      "name": "Mycelia-Anticheat",
+      "present": true,
+      "license": "unspecified",
+      "maturity": "experimental",
+      "capabilities": ["feature_builder", "similarity_scoring"],
+      "integration": "algorithm_reference"
+    },
+    {
+      "name": "KR-Mycelia-Memory",
+      "present": true,
+      "license": "PolyForm-Noncommercial-1.0.0",
+      "maturity": "implemented_insufficiently_tested",
+      "capabilities": ["snapshot_persistence", "process_hardening_patterns"],
+      "integration": "architecture_reference"
+    },
+    {
+      "name": "Cerberus-Guard",
+      "present": true,
+      "license": "Apache-2.0",
+      "maturity": "implemented_insufficiently_tested",
+      "capabilities": ["protocol_decoders_dns_http_rdp_smb_ssh_tls_sql_ftp", "pe_parser", "heuristic_analyzer"],
+      "integration": "native_cpp_port_of_selected_detectors"
+    },
+    {
+      "name": "Axion",
+      "present": true,
+      "license": "MIT",
+      "maturity": "experimental",
+      "capabilities": ["lean4_formal_verification_templates", "research_audit"],
+      "integration": "formal_verification_reference"
+    },
+    {
+      "name": "MathResearchEngine",
+      "present": true,
+      "license": "unspecified",
+      "maturity": "experimental",
+      "capabilities": ["lean4_formal_verification_templates", "symbolic_evaluation"],
+      "integration": "reference_only"
+    },
+    {
+      "name": "AI-Port-Monitoring",
+      "present": true,
+      "license": "proprietary_copyright_kruemmel_python",
+      "maturity": "implemented_insufficiently_tested",
+      "capabilities": ["statistical_port_baseline"],
+      "integration": "benchmark_baseline_reference"
+    },
+    {
+      "name": "TATARUS-SDK-NERVUS-standalone",
+      "present": false,
+      "note": "Present inside TATARUS-Research/modules/tatarus_nervus"
+    },
+    {
+      "name": "AEGIS / AEGIS NEURAL",
+      "present": false,
+      "note": "Not present in H:\\AI_Secure"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "timestamp": "2026-12-24T12:30:26.9107983+01:00",
+  "elevated": true,
+  "rule_name": "TAS130_ADMIN_TEST_NETBLOCK",
+  "program": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  "target": "127.0.0.1:49999",
+  "before_block": {
+    "connected": true,
+    "error": ""
+  },
+  "rule_add_exit": 0,
+  "rule_show_exit": 0,
+  "after_block_loopback": {
+    "connected": true,
+    "error": ""
+  },
+  "rule_removed_exit": 0,
+  "note": "Windows Firewall treats loopback (127.0.0.1) differently in some WFP layers; report records exact observed behavior."
+}

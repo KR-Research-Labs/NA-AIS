@@ -1,0 +1,158 @@
+cmake_minimum_required(VERSION 3.24)
+project(TatarusAegisSentinel VERSION 1.4.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+set(AI_SHIELD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/AI-Shield")
+set(TATARUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/TATARUS-Research")
+set(OPENCL_INC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/CC_OpenCl_Enterprise")
+
+# ==============================================================================
+# 1. AI-Shield Core (Apache 2.0, compiled read-only from H:\AI_Secure\AI-Shield)
+# ==============================================================================
+add_library(sentinel_ai_shield_core STATIC
+    "${AI_SHIELD_DIR}/src/abi2.cpp"
+    "${AI_SHIELD_DIR}/src/abi_validation.cpp"
+    "${AI_SHIELD_DIR}/src/audit.cpp"
+    "${AI_SHIELD_DIR}/src/causal_graph.cpp"
+    "${AI_SHIELD_DIR}/src/detection.cpp"
+    "${AI_SHIELD_DIR}/src/policy.cpp"
+    "${AI_SHIELD_DIR}/src/process_consequence.cpp"
+    "${AI_SHIELD_DIR}/src/ransomware.cpp"
+    "${AI_SHIELD_DIR}/src/risk.cpp"
+    "${AI_SHIELD_DIR}/src/sha256.cpp"
+)
+target_include_directories(sentinel_ai_shield_core PUBLIC "${AI_SHIELD_DIR}/include")
+if(MSVC)
+    target_compile_options(sentinel_ai_shield_core PRIVATE /W4 /permissive- /sdl /GS /EHsc)
+endif()
+
+# ==============================================================================
+# 2. TATARUS-Research Real Core (GPLv3, read-only: NERVUS + SNN + TACMR)
+# ==============================================================================
+add_library(sentinel_tatarus_core STATIC
+    "${TATARUS_DIR}/modules/tatarus_nervus/nervus.cpp"
+    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_neural_network.cpp"
+    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_tissue.cpp"
+    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_physiology.cpp"
+    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_prospection.cpp"
+    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_cognition.cpp"
+    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_identity.cpp"
+    "${TATARUS_DIR}/modules/tatarus_cortex/contextual_memory.cpp"
+)
+target_include_directories(sentinel_tatarus_core PUBLIC
+    "${TATARUS_DIR}/include"
+    "${TATARUS_DIR}/modules/tatarus_neurobiology"
+)
+if(MSVC)
+    target_compile_options(sentinel_tatarus_core PRIVATE /W3 /EHsc /bigobj)
+    target_compile_definitions(sentinel_tatarus_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+# ==============================================================================
+# 3. Sentinel Core Library (STRICT: Warnings as Errors /W4 /WX)
+# ==============================================================================
+add_library(sentinel_core STATIC
+    core/sentinel_crypto.cpp
+    core/key_manager.cpp
+    core/event_bus.cpp
+    config/network_policy.cpp
+    adapters/ai_shield/ai_shield_adapter.cpp
+    adapters/cerberus/cerberus_adapter.cpp
+    adapters/mycelia/mycelia_engine.cpp
+    adapters/tacmr/tacmr_memory.cpp
+    sensors/windows_sensors.cpp
+    sensors/etw_sensor.cpp
+    sensors/sysmon_bridge.cpp
+    immune/tatarus_immune_core.cpp
+    policy/deterministic_policy_gate.cpp
+    enforcement/enforcement_engine.cpp
+    forensics/evidence_vault.cpp
+    correlation/correlation_engine.cpp
+)
+target_include_directories(sentinel_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${OPENCL_INC_DIR}"
+)
+target_link_libraries(sentinel_core PUBLIC
+    sentinel_ai_shield_core
+    sentinel_tatarus_core
+    bcrypt
+    ncrypt
+    crypt32
+    wintrust
+    advapi32
+    iphlpapi
+    ws2_32
+    setupapi
+    psapi
+    wevtapi
+)
+target_compile_definitions(sentinel_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+if(MSVC)
+    target_compile_options(sentinel_core PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+# ==============================================================================
+# 4. Executables
+# ==============================================================================
+add_executable(sentinel_service service/main.cpp service/scm_service.cpp)
+target_link_libraries(sentinel_service PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_service PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_collector collector/main.cpp)
+target_link_libraries(sentinel_collector PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_collector PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_verify tools/sentinel_verify.cpp)
+target_link_libraries(sentinel_verify PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_verify PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_gui WIN32 gui/main.cpp)
+target_link_libraries(sentinel_gui PRIVATE user32 gdi32 shell32)
+target_compile_definitions(sentinel_gui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(sentinel_gui PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_tests tests/sentinel_tests.cpp)
+target_link_libraries(sentinel_tests PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_tests PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_benchmark benchmarks/sentinel_benchmark.cpp)
+target_link_libraries(sentinel_benchmark PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_benchmark PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_testlab testlab/sent_a03_testlab.cpp)
+target_link_libraries(sentinel_testlab PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_testlab PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_vi_suite testlab/vi_verification_suite.cpp)
+target_link_libraries(sentinel_vi_suite PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_vi_suite PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_real_e2e testlab/real_world_e2e_test.cpp)
+target_link_libraries(sentinel_real_e2e PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_real_e2e PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()

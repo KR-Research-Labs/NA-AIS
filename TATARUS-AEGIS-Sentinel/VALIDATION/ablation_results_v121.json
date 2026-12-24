@@ -1,0 +1,18 @@
+{
+  "version": "1.2.1",
+  "dataset": {"type": "interleaved_synthetic_holdout_no_malware", "seed": 2026122401, "benign": 500, "attack_events": 120, "shuffled_timestamps_fixed": true},
+  "mycelia_default_backend": "CPU",
+  "mycelia_benchmark": {"backend": "OpenCL GPU (gfx1034)", "gpu_kernel_avg_ms": 0.139890, "gpu_transfer_avg_ms": 0.354978, "cpu_avg_ms": 0.028994},
+  "groups": [
+    {"id":"B","name":"AI-Shield Core only (no adaptive AI)","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.001800,"p99_ms":0.017300},
+    {"id":"C","name":"AI-Shield + Statistical EWMA","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.001700,"p99_ms":0.003200},
+    {"id":"D1","name":"TATARUS FULL (NERVUS + SNN + Temp)","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.364000,"p99_ms":0.478600},
+    {"id":"D2","name":"TATARUS NO SNN (NERVUS + Temp only)","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.018500,"p99_ms":0.027800},
+    {"id":"D3","name":"TATARUS NO NERVUS (SNN + Temp only)","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.344800,"p99_ms":0.451200},
+    {"id":"D4","name":"TEMPORAL ONLY (no SNN, no NERVUS)","tp":69,"fn":51,"fp":0,"tn":500,"detection_rate":0.575000,"dr_ci95_low":0.485578,"dr_ci95_high":0.659770,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.002300,"p99_ms":0.004100},
+    {"id":"D5","name":"TATARUS FULL on SHUFFLED (fixed ts)","tp":62,"fn":58,"fp":0,"tn":500,"detection_rate":0.516667,"dr_ci95_low":0.428136,"dr_ci95_high":0.604164,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.364900,"p99_ms":0.562400},
+    {"id":"E","name":"TATARUS + TRAINED TACMR","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.361800,"p99_ms":0.572800},
+    {"id":"F","name":"AI-Shield + Mycelia Field (CPU)","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.048200,"p99_ms":0.069700},
+    {"id":"G","name":"Full Sentinel v1.2.1 (calibrated)","tp":72,"fn":48,"fp":0,"tn":500,"detection_rate":0.600000,"dr_ci95_low":0.510560,"dr_ci95_high":0.683236,"fpr":0.000000,"fpr_ci95_high":0.007624,"p50_ms":0.408600,"p99_ms":0.616400}
+  ]
+}

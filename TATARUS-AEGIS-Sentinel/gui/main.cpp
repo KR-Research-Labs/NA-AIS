@@ -1,0 +1,619 @@
+#include "../core/sentinel_version.hpp"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+constexpr UINT_PTR kRefreshTimerId = 1;
+constexpr UINT kTrayMsg = WM_APP + 1;
+constexpr UINT kTrayIconId = 1;
+constexpr int kBtnLangId = 101;
+constexpr int kBtnRefreshId = 102;
+constexpr int kMenuOpenId = 201;
+constexpr int kMenuRefreshId = 202;
+constexpr int kMenuExitId = 203;
+
+bool g_german = true;
+bool g_really_exit = false;
+HWND g_hwnd = nullptr;
+NOTIFYICONDATAW g_nid{};
+
+struct LiveView final {
+    bool loaded = false;
+    std::string mode = "Observe";
+    std::string immune_state = "S0_HOMEOSTASIS";
+    std::string operating_scope = "USER_MODE_PILOT";
+    std::string mycelia_backend = "Unavailable";
+    std::string tick = "0";
+    std::string ram_kb = "0";
+    std::string threat_load = "0.0000";
+    std::string neural_rate = "0.0000";
+    std::string neural_spikes = "0";
+    std::string sympathetic = "0.0000";
+    std::string parasympathetic = "0.0000";
+    std::string procs = "0";
+    std::string conns = "0";
+    std::string devices = "0";
+    std::string remote_admin = "0";
+    std::string persistence = "0";
+    std::string vault_records = "0";
+    std::string write_errors = "0";
+    std::string checkpoint_errors = "0";
+    std::string integrity_status = "UNKNOWN";
+    std::string key_generation = "0";
+    std::string version = sentinel::kSentinelVersionNumeric;
+    std::string audit_valid = "false";
+    std::string causal_nodes = "0";
+    std::string causal_edges = "0";
+    std::string collector_online = "false";
+    std::string etw_health = "INACTIVE";
+    std::string etw_events = "0";
+    std::string sysmon_health = "INACTIVE";
+    std::string sysmon_events = "0";
+    std::string fusion_polling = "0";
+    std::string fusion_sysmon = "0";
+    std::string fusion_dropped = "0";
+    std::array<float, 64> preview{};
+    struct SensorLine { std::string name, health, events, note; };
+    struct AlertCandidate {
+        std::uint64_t id = 0;
+        std::string kind, state, process, authorized, risk, summary;
+    };
+    std::vector<SensorLine> sensors;
+    std::vector<std::string> recent_summaries;
+    std::vector<AlertCandidate> alerts;
+};
+
+LiveView g_view;
+bool g_alerts_initialized = false;
+std::uint64_t g_last_alerted_id = 0;
+bool g_integrity_alerted = false;
+std::unordered_map<std::string, ULONGLONG> g_last_proc_toast_ms;
+
+std::wstring widen(const std::string& s);
+
+void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD flags) {
+    if (!g_hwnd) return;
+    g_nid.uFlags = NIF_INFO;
+    g_nid.dwInfoFlags = flags;
+    wcsncpy_s(g_nid.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(g_nid.szInfo, body.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+}
+
+void update_tray_tooltip() {
+    if (!g_hwnd) return;
+    std::wstring tip = L"TATARUS AEGIS Sentinel 1.4.0 | " +
+                       (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
+                                        std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
+                                      : L"Dienst wird gesucht...");
+    wcsncpy_s(g_nid.szTip, tip.c_str(), _TRUNCATE);
+    g_nid.uFlags = NIF_TIP;
+    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+}
+
+void add_tray_icon(HWND hwnd) {
+    ZeroMemory(&g_nid, sizeof(g_nid));
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = hwnd;
+    g_nid.uID = kTrayIconId;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_nid.uCallbackMessage = kTrayMsg;
+    g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
+    wcscpy_s(g_nid.szTip, L"TATARUS AEGIS Sentinel 1.4.0 — Fused Immunity");
+    Shell_NotifyIconW(NIM_ADD, &g_nid);
+}
+
+void remove_tray_icon() {
+    Shell_NotifyIconW(NIM_DELETE, &g_nid);
+}
+
+void show_tray_menu(HWND hwnd) {
+    POINT pt{};
+    GetCursorPos(&pt);
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, kMenuOpenId, g_german ? L"Dashboard öffnen" : L"Open Dashboard");
+    AppendMenuW(menu, MF_STRING, kMenuRefreshId, g_german ? L"Aktualisieren" : L"Refresh");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kMenuExitId, g_german ? L"Beenden" : L"Exit");
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+    DestroyMenu(menu);
+}
+
+std::string find_val(const std::string& json, const std::string& key, bool quoted) {
+    const std::string pat = "\"" + key + "\":" + (quoted ? " \"" : " ");
+    const std::string pat2 = "\"" + key + "\":" + (quoted ? "\"" : "");
+    auto pos = json.find(pat);
+    std::size_t start = 0;
+    if (pos != std::string::npos) {
+        start = pos + pat.size();
+    } else {
+        pos = json.find(pat2);
+        if (pos == std::string::npos) return {};
+        start = pos + pat2.size();
+    }
+    if (quoted) {
+        auto end = json.find('"', start);
+        if (end == std::string::npos) return {};
+        return json.substr(start, end - start);
+    }
+    auto end = json.find_first_of(",\r\n}", start);
+    if (end == std::string::npos) return {};
+    std::string v = json.substr(start, end - start);
+    while (!v.empty() && v.back() == ' ') v.pop_back();
+    return v;
+}
+
+std::filesystem::path resolve_live_state_path() {
+    wchar_t exe_buf[MAX_PATH * 2]{};
+    const DWORD n = GetModuleFileNameW(nullptr, exe_buf, static_cast<DWORD>(std::size(exe_buf)));
+    if (n > 0) {
+        const std::filesystem::path exe_dir = std::filesystem::path(exe_buf, exe_buf + n).parent_path();
+        // 1) Portable release layout: <root>\bin\sentinel_gui.exe -> <root>\runtime\live_state.json
+        const auto p1 = exe_dir.parent_path() / "runtime" / "live_state.json";
+        if (std::filesystem::exists(p1)) return p1;
+        // 2) MSI-installed Windows service layout: %ProgramData%\TATARUS AEGIS Sentinel\runtime\live_state.json
+        wchar_t pd_buf[MAX_PATH]{};
+        if (GetEnvironmentVariableW(L"ProgramData", pd_buf, static_cast<DWORD>(std::size(pd_buf))) > 0) {
+            const auto p_msi = std::filesystem::path(pd_buf) / L"TATARUS AEGIS Sentinel" / L"runtime" / L"live_state.json";
+            if (std::filesystem::exists(p_msi)) return p_msi;
+        }
+        // 3) Same-directory runtime layout: <dir>\sentinel_gui.exe -> <dir>\runtime\live_state.json
+        const auto p2 = exe_dir / "runtime" / "live_state.json";
+        if (std::filesystem::exists(p2)) return p2;
+        // 4) Dev build layout: <root>\build\Release\sentinel_gui.exe -> <root>\runtime\live_state.json
+        const auto p3 = exe_dir.parent_path().parent_path() / "runtime" / "live_state.json";
+        if (std::filesystem::exists(p3)) return p3;
+        return p1;
+    }
+    return std::filesystem::current_path() / "runtime" / "live_state.json";
+}
+
+void load_live_state() {
+    LiveView next;
+    const std::filesystem::path p = resolve_live_state_path();
+    std::ifstream in(p, std::ios::binary);
+    if (!in.is_open()) {
+        g_view = next;
+        return;
+    }
+    std::string j((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    next.loaded = !j.empty();
+    next.mode = find_val(j, "mode", true);
+    next.immune_state = find_val(j, "immune_state", true);
+    next.operating_scope = find_val(j, "operating_scope", true);
+    next.mycelia_backend = find_val(j, "backend", true);
+    next.tick = find_val(j, "tick", false);
+    next.ram_kb = find_val(j, "working_set_kb", false);
+    next.threat_load = find_val(j, "threat_load", false);
+    next.neural_rate = find_val(j, "neural_mean_rate_hz", false);
+    next.neural_spikes = find_val(j, "neural_spikes", false);
+    next.sympathetic = find_val(j, "nervus_sympathetic", false);
+    next.parasympathetic = find_val(j, "nervus_parasympathetic", false);
+    next.procs = find_val(j, "processes", false);
+    next.conns = find_val(j, "connections", false);
+    next.devices = find_val(j, "devices", false);
+    next.remote_admin = find_val(j, "remote_admin_sessions", false);
+    next.persistence = find_val(j, "persistence_entries", false);
+    next.vault_records = find_val(j, "records", false);
+    next.write_errors = find_val(j, "write_errors", false);
+    next.checkpoint_errors = find_val(j, "checkpoint_errors", false);
+    next.integrity_status = find_val(j, "integrity_status", true);
+    next.key_generation = find_val(j, "key_generation", false);
+    const std::string ver = find_val(j, "version", true);
+    if (!ver.empty()) next.version = ver;
+    next.audit_valid = find_val(j, "audit_valid", false);
+    next.causal_nodes = find_val(j, "causal_nodes", false);
+    next.causal_edges = find_val(j, "causal_edges", false);
+    next.collector_online = find_val(j, "collector_online", false);
+
+    // Parse etw_sensor, sysmon_sensor, sensor_fusion objects
+    auto parse_obj = [&](const std::string& key) -> std::string {
+        const auto p = j.find("\"" + key + "\":");
+        if (p == std::string::npos) return {};
+        const auto e = j.find('}', p);
+        return (e == std::string::npos) ? std::string{} : j.substr(p, e - p + 1);
+    };
+    if (const std::string etw_o = parse_obj("etw_sensor"); !etw_o.empty()) {
+        next.etw_health = find_val(etw_o, "health", true);
+        next.etw_events = find_val(etw_o, "events", false);
+    }
+    if (const std::string sm_o = parse_obj("sysmon_sensor"); !sm_o.empty()) {
+        next.sysmon_health = find_val(sm_o, "health", true);
+        next.sysmon_events = find_val(sm_o, "events", false);
+    }
+    if (const std::string fu_o = parse_obj("sensor_fusion"); !fu_o.empty()) {
+        next.fusion_polling = find_val(fu_o, "polling_events", false);
+        next.fusion_sysmon = find_val(fu_o, "sysmon_events", false);
+        next.fusion_dropped = find_val(fu_o, "fusion_dropped", false);
+    }
+
+    // Parse 8x8 Mycelia field preview array
+    const auto ppos = j.find("\"preview_8x8\": [");
+    if (ppos != std::string::npos) {
+        const auto start = ppos + 16;
+        const auto end = j.find(']', start);
+        if (end != std::string::npos) {
+            std::istringstream iss(j.substr(start, end - start));
+            std::string tok;
+            std::size_t idx = 0;
+            while (std::getline(iss, tok, ',') && idx < 64) {
+                try { next.preview[idx++] = std::stof(tok); } catch (...) {}
+            }
+        }
+    }
+
+    // Parse sensors array lines
+    const auto spos = j.find("\"sensors\": [");
+    if (spos != std::string::npos) {
+        const auto send = j.find(']', spos);
+        std::size_t cur = spos;
+        while (send != std::string::npos && (cur = j.find("{\"name\":", cur)) != std::string::npos && cur < send) {
+            const auto line_end = j.find('}', cur);
+            if (line_end == std::string::npos) break;
+            const std::string obj = j.substr(cur, line_end - cur + 1);
+            next.sensors.push_back({
+                find_val(obj, "name", true),
+                find_val(obj, "health", true),
+                find_val(obj, "events", false),
+                find_val(obj, "note", true)
+            });
+            cur = line_end + 1;
+        }
+    }
+
+    // Parse recent assessments summaries
+    const auto rpos = j.find("\"recent_assessments\": [");
+    if (rpos != std::string::npos) {
+        const auto rend = j.find(']', rpos);
+        std::size_t cur = rpos;
+        while (rend != std::string::npos && (cur = j.find("{\"id\":", cur)) != std::string::npos && cur < rend) {
+            const auto line_end = j.find('}', cur);
+            if (line_end == std::string::npos) break;
+            const std::string obj = j.substr(cur, line_end - cur + 1);
+            const std::string id_s = find_val(obj, "id", false);
+            std::uint64_t aid = 0;
+            try { aid = id_s.empty() ? 0 : std::stoull(id_s); } catch (...) {}
+            const std::string kind = find_val(obj, "kind", true);
+            const std::string state = find_val(obj, "state", true);
+            const std::string proc = find_val(obj, "process", true);
+            const std::string auth = find_val(obj, "authorized", true);
+            const std::string risk = find_val(obj, "risk", false);
+            const std::string sum = find_val(obj, "summary", true);
+            next.recent_summaries.push_back(
+                "[" + state + "] " + proc + " | " + kind + " | risk=" + risk);
+            next.alerts.push_back({ aid, kind, state, proc, auth, risk, sum });
+            cur = line_end + 1;
+        }
+    }
+
+    g_view = std::move(next);
+
+    // Check for NEW threat / integrity alerts (deduplicated by assessment id)
+    if (!g_alerts_initialized) {
+        for (const auto& a : g_view.alerts) {
+            if (a.id > g_last_alerted_id) g_last_alerted_id = a.id;
+        }
+        g_alerts_initialized = g_view.loaded;
+        return;
+    }
+
+    if (g_view.loaded && !g_view.integrity_status.empty() && g_view.integrity_status != "OK") {
+        if (!g_integrity_alerted) {
+            g_integrity_alerted = true;
+            show_tray_alert(
+                L"TATARUS AEGIS — Integritätswarnung",
+                L"Evidence Vault Status: " + widen(g_view.integrity_status),
+                NIIF_ERROR);
+        }
+    } else if (g_view.integrity_status == "OK") {
+        g_integrity_alerted = false;
+    }
+
+    for (const auto& a : g_view.alerts) {
+        if (a.id <= g_last_alerted_id) continue;
+        g_last_alerted_id = a.id;
+        double risk_num = 0.0;
+        try { risk_num = a.risk.empty() ? 0.0 : std::stod(a.risk); } catch (...) {}
+        const bool is_confirmed = (a.kind == "CONFIRMED_RULE_VIOLATION" ||
+                                   a.authorized == "BLOCK_NETWORK" ||
+                                   a.authorized == "CONTAIN_PROCESS" ||
+                                   a.authorized == "QUARANTINE");
+        const bool is_high_hypothesis = (a.kind == "AI_HYPOTHESIS" &&
+                                         (risk_num >= 0.55 ||
+                                          a.state == "S3_DEFENSE" ||
+                                          a.state == "S4_CONTAINMENT"));
+        if (!is_confirmed && !is_high_hypothesis) continue;
+
+        const ULONGLONG now_tick = GetTickCount64();
+        if (!is_confirmed) {
+            const auto it = g_last_proc_toast_ms.find(a.process);
+            if (it != g_last_proc_toast_ms.end() && (now_tick - it->second) < 60000ULL) {
+                continue;
+            }
+            g_last_proc_toast_ms[a.process] = now_tick;
+        }
+        if (is_confirmed) {
+            show_tray_alert(
+                g_german ? L"TATARUS AEGIS — Bedrohung / Regelverstoß" : L"TATARUS AEGIS — Threat / Rule Violation",
+                widen(a.process + " | " + a.authorized + " | risk=" + a.risk),
+                NIIF_ERROR);
+        } else {
+            show_tray_alert(
+                g_german ? L"TATARUS AEGIS — Erhöhtes Risiko" : L"TATARUS AEGIS — Elevated Risk",
+                widen(a.process + " | " + a.state + " | risk=" + a.risk),
+                NIIF_WARNING);
+        }
+    }
+}
+
+void draw_card(HDC hdc, int x, int y, int w, int h, const wchar_t* title, HFONT ftitle) {
+    HBRUSH bg = CreateSolidBrush(RGB(22, 27, 36));
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(46, 58, 78));
+    auto old_b = SelectObject(hdc, bg);
+    auto old_p = SelectObject(hdc, pen);
+    RoundRect(hdc, x, y, x + w, y + h, 10, 10);
+    SelectObject(hdc, old_b);
+    SelectObject(hdc, old_p);
+    DeleteObject(bg);
+    DeleteObject(pen);
+
+    SelectObject(hdc, ftitle);
+    SetTextColor(hdc, RGB(120, 185, 255));
+    SetBkMode(hdc, TRANSPARENT);
+    TextOutW(hdc, x + 14, y + 10, title, lstrlenW(title));
+}
+
+std::wstring widen(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+void paint_dashboard(HWND hwnd, HDC hdc) {
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    HBRUSH bg = CreateSolidBrush(RGB(13, 17, 23));
+    FillRect(hdc, &rc, bg);
+    DeleteObject(bg);
+
+    HFONT f_head = CreateFontW(22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    HFONT f_title = CreateFontW(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    HFONT f_body = CreateFontW(14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               0, 0, CLEARTYPE_QUALITY, 0, L"Consolas");
+
+    SetBkMode(hdc, TRANSPARENT);
+    SelectObject(hdc, f_head);
+    SetTextColor(hdc, RGB(230, 237, 243));
+    const wchar_t* hdr = L"TATARUS AEGIS SENTINEL  v1.4.0 — Fused Immunity  (KR Research Labs)";
+    TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
+
+    SelectObject(hdc, f_body);
+    SetTextColor(hdc, g_view.loaded ? RGB(63, 185, 80) : RGB(248, 81, 73));
+    const std::wstring sub = g_view.loaded
+        ? (g_german ? L"LIVE-TELEMETRIE AKTIV  |  " : L"LIVE TELEMETRY ACTIVE  |  ") + widen(g_view.operating_scope)
+        : (g_german ? L"Dienst nicht aktiv — starte START.cmd oder sentinel_service.exe"
+                    : L"Service not active — launch START.cmd or sentinel_service.exe");
+    TextOutW(hdc, 20, 44, sub.c_str(), static_cast<int>(sub.size()));
+
+    // Card 1: System Overview
+    draw_card(hdc, 20, 78, 340, 210, g_german ? L"Systemübersicht" : L"System Overview", f_title);
+    SelectObject(hdc, f_body);
+    SetTextColor(hdc, RGB(220, 228, 238));
+    std::vector<std::wstring> ov = {
+        (g_german ? L"Modus:          " : L"Mode:           ") + widen(g_view.mode),
+        (g_german ? L"Immunstatus:    " : L"Immune State:   ") + widen(g_view.immune_state),
+        (g_german ? L"Tick:           " : L"Tick:           ") + widen(g_view.tick),
+        (g_german ? L"RAM (KB):       " : L"RAM (KB):       ") + widen(g_view.ram_kb),
+        (g_german ? L"Prozesse:       " : L"Processes:      ") + widen(g_view.procs),
+        (g_german ? L"Verbindungen:   " : L"Connections:    ") + widen(g_view.conns),
+        (g_german ? L"Geräte:         " : L"Devices:        ") + widen(g_view.devices),
+        (g_german ? L"Fernwartung:    " : L"Remote Admin:   ") + widen(g_view.remote_admin),
+        (g_german ? L"Persistenz:     " : L"Persistence:    ") + widen(g_view.persistence),
+    };
+    for (std::size_t i = 0; i < ov.size(); ++i) {
+        TextOutW(hdc, 34, 108 + static_cast<int>(i) * 19, ov[i].c_str(), static_cast<int>(ov[i].size()));
+    }
+
+    // Card 2: TATARUS Neural Telemetry
+    draw_card(hdc, 380, 78, 350, 210, g_german ? L"TATARUS Immun-Kern & NERVUS" : L"TATARUS Immune Core & NERVUS", f_title);
+    SelectObject(hdc, f_body);
+    std::vector<std::wstring> tat = {
+        L"ThreatLoad:     " + widen(g_view.threat_load),
+        L"Spike Rate Hz:  " + widen(g_view.neural_rate),
+        L"Total Spikes:   " + widen(g_view.neural_spikes),
+        L"Sympathetic:    " + widen(g_view.sympathetic),
+        L"Parasympath.:   " + widen(g_view.parasympathetic),
+        L"AI-Shield Audit:" + widen(g_view.audit_valid),
+        L"Causal Nodes:   " + widen(g_view.causal_nodes),
+        L"Causal Edges:   " + widen(g_view.causal_edges),
+    };
+    for (std::size_t i = 0; i < tat.size(); ++i) {
+        TextOutW(hdc, 394, 108 + static_cast<int>(i) * 20, tat[i].c_str(), static_cast<int>(tat[i].size()));
+    }
+
+    // Card 3: Mycelia Field Heatmap (8x8 real field preview)
+    draw_card(hdc, 750, 78, 250, 210, g_german ? L"Mycelia Feld-Anomalie" : L"Mycelia Field Anomaly", f_title);
+    SelectObject(hdc, f_body);
+    const std::wstring mbe = widen(g_view.mycelia_backend);
+    TextOutW(hdc, 764, 104, mbe.c_str(), static_cast<int>(std::min<std::size_t>(mbe.size(), 28)));
+    for (int gy = 0; gy < 8; ++gy) {
+        for (int gx = 0; gx < 8; ++gx) {
+            const float v = std::clamp(g_view.preview[static_cast<std::size_t>(gy * 8 + gx)], 0.0f, 1.0f);
+            const int r = static_cast<int>(20 + v * 220);
+            const int g = static_cast<int>(60 + (1.0f - std::fabs(v - 0.5f) * 2.0f) * 140);
+            const int b = static_cast<int>(130 * (1.0f - v));
+            HBRUSH cell = CreateSolidBrush(RGB(r, g, b));
+            RECT crc{ 766 + gx * 26, 128 + gy * 18, 766 + gx * 26 + 24, 128 + gy * 18 + 16 };
+            FillRect(hdc, &crc, cell);
+            DeleteObject(cell);
+        }
+    }
+
+    // Card 4: NERVUS Sensor Status + Fusion Bridge (ETW + Sysmon)
+    draw_card(hdc, 20, 306, 980, 175, g_german ? L"NERVUS Sensorstatus & Fusion Bridge (ETW + Sysmon)" : L"NERVUS Sensor Health & Fusion Bridge (ETW + Sysmon)", f_title);
+    SelectObject(hdc, f_body);
+    SetTextColor(hdc, RGB(140, 210, 255));
+    const std::wstring fusion_hdr = L"ETW [" + widen(g_view.etw_health) + L"] ev=" + widen(g_view.etw_events) +
+                                    L"   |   Sysmon [" + widen(g_view.sysmon_health) + L"] ev=" + widen(g_view.sysmon_events) +
+                                    L"   |   Fusion poll=" + widen(g_view.fusion_polling) +
+                                    L" sysmon=" + widen(g_view.fusion_sysmon) +
+                                    L" drop=" + widen(g_view.fusion_dropped);
+    TextOutW(hdc, 34, 332, fusion_hdr.c_str(), static_cast<int>(fusion_hdr.size()));
+    for (std::size_t i = 0; i < g_view.sensors.size() && i < 6; ++i) {
+        const auto& s = g_view.sensors[i];
+        if (s.health == "ACTIVE") SetTextColor(hdc, RGB(63, 185, 80));
+        else if (s.health == "DEGRADED") SetTextColor(hdc, RGB(210, 153, 34));
+        else SetTextColor(hdc, RGB(248, 81, 73));
+        const std::wstring line = widen(s.name) + L"  [" + widen(s.health) + L"]  ev=" +
+                                  widen(s.events) + L"  — " + widen(s.note);
+        TextOutW(hdc, 34, 354 + static_cast<int>(i) * 19, line.c_str(), static_cast<int>(line.size()));
+    }
+
+    // Card 5: Evidence Vault & Recent Events
+    draw_card(hdc, 20, 498, 980, 145, g_german ? L"Evidence Vault & Aktuelle Bewertungen" : L"Evidence Vault & Recent Assessments", f_title);
+    SelectObject(hdc, f_body);
+    const bool int_ok = (g_view.integrity_status == "OK" || g_view.integrity_status.empty());
+    SetTextColor(hdc, int_ok ? RGB(220, 228, 238) : RGB(248, 81, 73));
+    const std::wstring ev_hdr = (g_german ? L"Vault: " : L"Vault: ") + widen(g_view.vault_records) +
+                                L" | kgen=" + widen(g_view.key_generation) +
+                                L" | status=" + widen(g_view.integrity_status.empty() ? "UNKNOWN" : g_view.integrity_status) +
+                                L" | w_err=" + widen(g_view.write_errors.empty() ? "0" : g_view.write_errors) +
+                                L" | cp_err=" + widen(g_view.checkpoint_errors.empty() ? "0" : g_view.checkpoint_errors) +
+                                L" | Collector=" + widen(g_view.collector_online);
+    TextOutW(hdc, 34, 526, ev_hdr.c_str(), static_cast<int>(ev_hdr.size()));
+
+    const std::size_t start_idx = g_view.recent_summaries.size() > 4 ? g_view.recent_summaries.size() - 4 : 0;
+    int row = 0;
+    for (std::size_t i = start_idx; i < g_view.recent_summaries.size(); ++i, ++row) {
+        const std::wstring s = widen(g_view.recent_summaries[i]);
+        TextOutW(hdc, 34, 552 + row * 19, s.c_str(), static_cast<int>(std::min<std::size_t>(s.size(), 110)));
+    }
+
+    DeleteObject(f_head);
+    DeleteObject(f_title);
+    DeleteObject(f_body);
+}
+
+LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE:
+            CreateWindowW(L"BUTTON", L"DE / EN", WS_VISIBLE | WS_CHILD, 800, 18, 90, 28,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnLangId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Refresh", WS_VISIBLE | WS_CHILD, 902, 18, 90, 28,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnRefreshId)), nullptr, nullptr);
+            SetTimer(hwnd, kRefreshTimerId, 1500, nullptr);
+            load_live_state();
+            add_tray_icon(hwnd);
+            update_tray_tooltip();
+            return 0;
+        case kTrayMsg:
+            if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) {
+                ShowWindow(hwnd, IsWindowVisible(hwnd) ? SW_HIDE : SW_RESTORE);
+                if (IsWindowVisible(hwnd)) SetForegroundWindow(hwnd);
+            } else if (lp == NIN_BALLOONUSERCLICK) {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            } else if (lp == WM_RBUTTONUP) {
+                show_tray_menu(hwnd);
+            }
+            return 0;
+        case WM_COMMAND:
+            if (LOWORD(wp) == kBtnLangId) {
+                g_german = !g_german;
+                InvalidateRect(hwnd, nullptr, TRUE);
+            } else if (LOWORD(wp) == kBtnRefreshId || LOWORD(wp) == kMenuRefreshId) {
+                load_live_state();
+                update_tray_tooltip();
+                InvalidateRect(hwnd, nullptr, TRUE);
+            } else if (LOWORD(wp) == kMenuOpenId) {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            } else if (LOWORD(wp) == kMenuExitId) {
+                g_really_exit = true;
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        case WM_TIMER:
+            if (wp == kRefreshTimerId) {
+                load_live_state();
+                update_tray_tooltip();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        case WM_CLOSE:
+            if (!g_really_exit) {
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            paint_dashboard(hwnd, hdc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_DESTROY:
+            remove_tray_icon();
+            KillTimer(hwnd, kRefreshTimerId);
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = wnd_proc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = L"TatarusAegisSentinelGui";
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(nullptr, IDI_SHIELD);
+    RegisterClassW(&wc);
+
+    g_hwnd = CreateWindowW(
+        wc.lpszClassName,
+        L"TATARUS AEGIS SENTINEL v1.4.0 — Fused Immunity — KR Research Labs",
+        WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
+        nullptr, nullptr, hInst, nullptr);
+    if (!g_hwnd) return 1;
+
+    const bool start_minimized = (lpCmdLine && wcsstr(lpCmdLine, L"--minimized") != nullptr);
+    ShowWindow(g_hwnd, start_minimized ? SW_HIDE : nCmdShow);
+    UpdateWindow(g_hwnd);
+
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}

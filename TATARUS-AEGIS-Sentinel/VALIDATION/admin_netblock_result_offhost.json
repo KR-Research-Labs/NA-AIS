@@ -1,0 +1,20 @@
+{
+  "timestamp": "2026-12-24T12:33:26.8499942+01:00",
+  "elevated": true,
+  "rule_name": "TAS130_ADMIN_TEST_NETBLOCK_OFFHOST",
+  "program": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  "target": "192.168.178.1:80",
+  "before_block": {
+    "error": "",
+    "connected": true
+  },
+  "rule_add_exit": 0,
+  "rule_show_exit": 0,
+  "after_block": {
+    "error": "Ausnahme beim Aufrufen von „EndConnect“ mit „1“ Argument(en): „Der Zugriff auf einen Socket war aufgrund der Zugriffsrechte des Sockets unzulässig.“",
+    "connected": false
+  },
+  "traffic_actually_blocked": true,
+  "rule_removed_exit": 0,
+  "note": "Real off-host LAN gateway test (zero internet traffic)."
+}

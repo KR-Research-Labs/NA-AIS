@@ -1,0 +1,687 @@
+#include "evidence_vault.hpp"
+#include "../core/sentinel_clock.hpp"
+#include "../core/sentinel_crypto.hpp"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <fstream>
+#include <sstream>
+#include <unordered_set>
+
+namespace sentinel::forensics {
+
+namespace {
+
+constexpr const char* kGenesisHash = "0000000000000000000000000000000000000000000000000000000000000000";
+
+std::string extract_json_string(const std::string& line, std::string_view key, bool& found) {
+    found = false;
+    const std::string pattern = "\"" + std::string(key) + "\":\"";
+    const auto pos = line.find(pattern);
+    if (pos == std::string::npos) return {};
+    std::size_t i = pos + pattern.size();
+    std::string out;
+    while (i < line.size()) {
+        if (line[i] == '\\' && i + 1 < line.size()) {
+            const char n = line[i + 1];
+            switch (n) {
+                case '"': out.push_back('"'); break;
+                case '\\': out.push_back('\\'); break;
+                case 'n': out.push_back('\n'); break;
+                case 'r': out.push_back('\r'); break;
+                case 't': out.push_back('\t'); break;
+                default: out.push_back(n); break;
+            }
+            i += 2;
+        } else if (line[i] == '"') {
+            found = true;
+            break;
+        } else {
+            out.push_back(line[i++]);
+        }
+    }
+    return out;
+}
+
+std::uint64_t extract_json_u64(const std::string& line, std::string_view key, bool& found) {
+    found = false;
+    const std::string pattern = "\"" + std::string(key) + "\":";
+    const auto pos = line.find(pattern);
+    if (pos == std::string::npos) return 0;
+    std::size_t i = pos + pattern.size();
+    std::uint64_t v = 0;
+    bool any = false;
+    while (i < line.size() && line[i] >= '0' && line[i] <= '9') {
+        any = true;
+        v = v * 10 + static_cast<std::uint64_t>(line[i] - '0');
+        ++i;
+    }
+    found = any;
+    return v;
+}
+
+} // namespace
+
+EvidenceVault::EvidenceVault(std::vector<std::uint8_t> hmac_key, std::uint32_t key_generation)
+    : key_(hmac_key.empty() ? generate_key() : std::move(hmac_key)),
+      key_gen_(key_generation == 0 ? 1U : key_generation),
+      head_hash_hex_(kGenesisHash) {}
+
+std::vector<std::uint8_t> EvidenceVault::generate_key() {
+    std::vector<std::uint8_t> k(32, 0);
+    (void)crypto::random_bytes(k);
+    return k;
+}
+
+std::string EvidenceVault::canonical_body(const VaultRecord& rec) {
+    std::ostringstream oss;
+    oss << "V2|" << rec.sequence << "|" << rec.key_generation << "|"
+        << rec.timestamp_unix_ms << "|" << rec.received_unix_ms << "|"
+        << rec.event_type << "|" << rec.payload_json << "|" << rec.prev_hash_hex;
+    return oss.str();
+}
+
+std::string EvidenceVault::format_record_jsonl(const VaultRecord& rec) {
+    std::ostringstream oss;
+    oss << "{\"v\":2,\"seq\":" << rec.sequence
+        << ",\"kgen\":" << rec.key_generation
+        << ",\"ts\":" << rec.timestamp_unix_ms
+        << ",\"rx\":" << rec.received_unix_ms
+        << ",\"type\":\"" << json_escape(rec.event_type) << "\""
+        << ",\"payload\":\"" << json_escape(rec.payload_json) << "\""
+        << ",\"prev\":\"" << rec.prev_hash_hex << "\""
+        << ",\"hash\":\"" << rec.record_hash_hex << "\""
+        << ",\"hmac\":\"" << rec.hmac_hex << "\"}";
+    return oss.str();
+}
+
+bool EvidenceVault::parse_record_jsonl(const std::string& line, VaultRecord& rec) {
+    if (line.empty() || line.front() != '{' || line.back() != '}') {
+        return false;
+    }
+    bool ok_seq = false, ok_ts = false, ok_type = false, ok_pay = false;
+    bool ok_prev = false, ok_hash = false, ok_hmac = false;
+    bool ok_kgen = false, ok_rx = false;
+
+    rec.sequence = extract_json_u64(line, "seq", ok_seq);
+    rec.key_generation = static_cast<std::uint32_t>(extract_json_u64(line, "kgen", ok_kgen));
+    if (!ok_kgen) rec.key_generation = 1;
+    rec.timestamp_unix_ms = extract_json_u64(line, "ts", ok_ts);
+    rec.received_unix_ms = extract_json_u64(line, "rx", ok_rx);
+    if (!ok_rx) rec.received_unix_ms = rec.timestamp_unix_ms;
+    rec.event_type = extract_json_string(line, "type", ok_type);
+    rec.payload_json = extract_json_string(line, "payload", ok_pay);
+    rec.prev_hash_hex = extract_json_string(line, "prev", ok_prev);
+    rec.record_hash_hex = extract_json_string(line, "hash", ok_hash);
+    rec.hmac_hex = extract_json_string(line, "hmac", ok_hmac);
+
+    return ok_seq && ok_ts && ok_type && ok_pay && ok_prev && ok_hash && ok_hmac;
+}
+
+bool EvidenceVault::write_line_durable(const std::filesystem::path& path, const std::string& line) {
+    HANDLE h = CreateFileW(
+        path.c_str(),
+        FILE_APPEND_DATA,
+        FILE_SHARE_READ,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const std::string data = line + "\n";
+    DWORD written = 0;
+    const BOOL wok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+    const BOOL fok = wok ? FlushFileBuffers(h) : FALSE;
+    CloseHandle(h);
+    return wok != FALSE && fok != FALSE && written == data.size();
+}
+
+VaultOpenStatus EvidenceVault::open_persistent(const std::filesystem::path& vault_path,
+                                               const crypto::KeyManager& keys,
+                                               VaultVerifyResult& verify_out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    vault_path_ = vault_path;
+    checkpoint_path_ = vault_path;
+    checkpoint_path_ += ".checkpoint";
+    persistent_ = true;
+    key_ = keys.active_key();
+    key_gen_ = keys.active_generation();
+    records_.clear();
+    record_count_ = 0;
+    next_seq_ = 1;
+    head_hash_hex_ = kGenesisHash;
+    recovery_locked_ = false;
+    verify_out = VaultVerifyResult{};
+
+    if (vault_path.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(vault_path.parent_path(), ec);
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(vault_path, ec) || std::filesystem::file_size(vault_path, ec) == 0) {
+        verify_out.valid = true;
+        return VaultOpenStatus::OpenedNew;
+    }
+
+    verify_out = verify_jsonl_with_keys(vault_path, keys);
+    if (!verify_out.valid) {
+        // CRITICAL: preserve existing evidence file untouched and lock vault against silent overwrite!
+        recovery_locked_ = true;
+        return VaultOpenStatus::CorruptedPreserved;
+    }
+
+    // Verify checkpoint to detect silent truncation or rollback!
+    if (std::filesystem::exists(checkpoint_path_, ec)) {
+        VaultCheckpoint cp{};
+        if (!verify_checkpoint_file(checkpoint_path_, keys, cp)) {
+            verify_out.valid = false;
+            verify_out.first_error = "Authenticated checkpoint file invalid or tampered";
+            recovery_locked_ = true;
+            return VaultOpenStatus::CorruptedPreserved;
+        }
+        if (verify_out.last_sequence < cp.sequence) {
+            verify_out.valid = false;
+            verify_out.first_error = "Rollback/truncation detected: vault seq " +
+                                     std::to_string(verify_out.last_sequence) +
+                                     " < checkpoint seq " + std::to_string(cp.sequence);
+            recovery_locked_ = true;
+            return VaultOpenStatus::CorruptedPreserved;
+        }
+    }
+
+    record_count_ = verify_out.records_checked;
+    next_seq_ = verify_out.last_sequence + 1;
+    head_hash_hex_ = verify_out.last_hash_hex;
+    return VaultOpenStatus::ResumedVerified;
+}
+
+VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
+                                  std::string_view event_type,
+                                  std::string_view payload_json,
+                                  std::uint64_t received_unix_ms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    VaultRecord rec;
+    if (recovery_locked_) {
+        return rec;
+    }
+    rec.sequence = next_seq_++;
+    rec.key_generation = key_gen_;
+    rec.timestamp_unix_ms = timestamp_unix_ms;
+    rec.received_unix_ms = (received_unix_ms == 0) ? clock::now_unix_ms() : received_unix_ms;
+    rec.event_type = std::string(event_type);
+    rec.payload_json = std::string(payload_json);
+    rec.prev_hash_hex = head_hash_hex_;
+
+    const std::string body = canonical_body(rec);
+    Sha256Digest h{};
+    (void)crypto::sha256_string(body, h);
+    rec.record_hash_hex = crypto::to_hex(h);
+
+    Sha256Digest mac{};
+    (void)crypto::hmac_sha256(
+        key_,
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+        mac);
+    rec.hmac_hex = crypto::to_hex(mac);
+
+    if (persistent_) {
+        const std::string line = format_record_jsonl(rec);
+        if (!write_line_durable(vault_path_, line)) {
+            --next_seq_;
+            return VaultRecord{};
+        }
+    }
+
+    head_hash_hex_ = rec.record_hash_hex;
+    ++record_count_;
+    // Keep bounded in-memory tail to prevent unbounded RAM growth in long runs
+    if (records_.size() < 4096) {
+        records_.push_back(rec);
+    }
+    return rec;
+}
+
+bool EvidenceVault::rotate_key(crypto::KeyManager& keys, std::string& error_out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (recovery_locked_) {
+        error_out = "Vault is recovery-locked; cannot rotate key";
+        return false;
+    }
+    std::uint32_t new_gen = 0;
+    if (!keys.rotate_key(new_gen, error_out)) {
+        return false;
+    }
+    const std::uint32_t old_gen = key_gen_;
+    const auto old_key = key_;
+    const auto new_key = keys.active_key();
+
+    // Write signed KEY_ROTATION bridge record signed with the OLD generation key
+    VaultRecord bridge;
+    bridge.sequence = next_seq_++;
+    bridge.key_generation = old_gen;
+    bridge.timestamp_unix_ms = clock::now_unix_ms();
+    bridge.received_unix_ms = bridge.timestamp_unix_ms;
+    bridge.event_type = "KEY_ROTATION";
+    bridge.payload_json = "old_gen=" + std::to_string(old_gen) + ";new_gen=" + std::to_string(new_gen);
+    bridge.prev_hash_hex = head_hash_hex_;
+
+    const std::string body = canonical_body(bridge);
+    Sha256Digest h{};
+    (void)crypto::sha256_string(body, h);
+    bridge.record_hash_hex = crypto::to_hex(h);
+    Sha256Digest mac{};
+    (void)crypto::hmac_sha256(
+        old_key,
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+        mac);
+    bridge.hmac_hex = crypto::to_hex(mac);
+
+    if (persistent_ && !write_line_durable(vault_path_, format_record_jsonl(bridge))) {
+        --next_seq_;
+        error_out = "Failed to persist KEY_ROTATION bridge record";
+        return false;
+    }
+
+    head_hash_hex_ = bridge.record_hash_hex;
+    ++record_count_;
+    if (records_.size() < 4096) {
+        records_.push_back(bridge);
+    }
+    key_ = new_key;
+    key_gen_ = new_gen;
+    if (persistent_) {
+        (void)save_checkpoint_locked();
+    }
+    return true;
+}
+
+VaultVerifyResult EvidenceVault::verify_all() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    VaultVerifyResult res;
+    std::string expected_prev = kGenesisHash;
+    std::uint64_t expected_seq = 1;
+    std::unordered_set<std::uint64_t> seen_seqs;
+
+    for (const auto& rec : records_) {
+        ++res.records_checked;
+        if (!seen_seqs.insert(rec.sequence).second) {
+            ++res.duplicate_sequences;
+            if (res.first_error.empty()) {
+                res.first_error = "Duplicate sequence " + std::to_string(rec.sequence);
+            }
+        }
+        if (rec.sequence != expected_seq) {
+            ++res.sequence_gaps;
+            if (res.first_error.empty()) {
+                res.first_error = "Sequence gap at expected " + std::to_string(expected_seq) +
+                                  ", got " + std::to_string(rec.sequence);
+            }
+        }
+        expected_seq = rec.sequence + 1;
+
+        if (rec.prev_hash_hex != expected_prev) {
+            ++res.hash_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "Prev hash mismatch at seq " + std::to_string(rec.sequence);
+            }
+        }
+
+        const std::string body = canonical_body(rec);
+        Sha256Digest h{};
+        (void)crypto::sha256_string(body, h);
+        if (crypto::to_hex(h) != rec.record_hash_hex) {
+            ++res.hash_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "Record hash mismatch at seq " + std::to_string(rec.sequence);
+            }
+        }
+
+        Sha256Digest expected_mac{};
+        Sha256Digest actual_mac{};
+        const bool ok_hex = crypto::from_hex(rec.hmac_hex, expected_mac);
+        (void)crypto::hmac_sha256(
+            key_,
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+            actual_mac);
+        if (!ok_hex || !crypto::constant_time_equal(expected_mac, actual_mac)) {
+            ++res.hmac_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "HMAC mismatch at seq " + std::to_string(rec.sequence);
+            }
+        }
+
+        expected_prev = rec.record_hash_hex;
+        res.last_sequence = rec.sequence;
+        res.last_key_generation = rec.key_generation;
+        res.last_hash_hex = rec.record_hash_hex;
+    }
+
+    res.valid = (res.sequence_gaps == 0 && res.duplicate_sequences == 0 &&
+                 res.hash_mismatches == 0 && res.hmac_mismatches == 0);
+    return res;
+}
+
+VaultCheckpoint EvidenceVault::create_checkpoint() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    VaultCheckpoint cp;
+    cp.sequence = (next_seq_ > 1) ? (next_seq_ - 1) : 0;
+    cp.key_generation = key_gen_;
+    cp.timestamp_unix_ms = clock::now_unix_ms();
+    cp.head_hash_hex = head_hash_hex_;
+    const std::string body = "CP2|" + std::to_string(cp.sequence) + "|" +
+                             std::to_string(cp.key_generation) + "|" +
+                             std::to_string(cp.timestamp_unix_ms) + "|" + cp.head_hash_hex;
+    Sha256Digest mac{};
+    (void)crypto::hmac_sha256(
+        key_,
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+        mac);
+    cp.checkpoint_hmac_hex = crypto::to_hex(mac);
+    return cp;
+}
+
+bool EvidenceVault::save_checkpoint_locked() const {
+    if (!persistent_) return false;
+    VaultCheckpoint cp;
+    cp.sequence = (next_seq_ > 1) ? (next_seq_ - 1) : 0;
+    cp.key_generation = key_gen_;
+    cp.timestamp_unix_ms = clock::now_unix_ms();
+    cp.head_hash_hex = head_hash_hex_;
+    const std::string body = "CP2|" + std::to_string(cp.sequence) + "|" +
+                             std::to_string(cp.key_generation) + "|" +
+                             std::to_string(cp.timestamp_unix_ms) + "|" + cp.head_hash_hex;
+    Sha256Digest mac{};
+    (void)crypto::hmac_sha256(
+        key_,
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+        mac);
+    cp.checkpoint_hmac_hex = crypto::to_hex(mac);
+
+    const auto tmp = checkpoint_path_.string() + ".tmp";
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+    out << "{\"seq\":" << cp.sequence
+        << ",\"kgen\":" << cp.key_generation
+        << ",\"ts\":" << cp.timestamp_unix_ms
+        << ",\"head\":\"" << cp.head_hash_hex
+        << "\",\"hmac\":\"" << cp.checkpoint_hmac_hex << "\"}\n";
+    out.close();
+    std::error_code ec;
+    std::filesystem::rename(tmp, checkpoint_path_, ec);
+    return !ec;
+}
+
+VaultCheckpoint EvidenceVault::create_and_save_checkpoint(bool* saved_ok) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool ok = save_checkpoint_locked();
+    if (saved_ok) *saved_ok = ok;
+    VaultCheckpoint cp;
+    cp.sequence = (next_seq_ > 1) ? (next_seq_ - 1) : 0;
+    cp.key_generation = key_gen_;
+    cp.timestamp_unix_ms = clock::now_unix_ms();
+    cp.head_hash_hex = head_hash_hex_;
+    return cp;
+}
+
+bool EvidenceVault::verify_checkpoint_file(const std::filesystem::path& cp_path,
+                                           const crypto::KeyManager& keys,
+                                           VaultCheckpoint& cp_out) {
+    std::ifstream in(cp_path, std::ios::binary);
+    if (!in.is_open()) return false;
+    std::string line;
+    std::getline(in, line);
+    bool ok1 = false, ok2 = false, ok3 = false, ok4 = false, ok5 = false;
+    cp_out.sequence = extract_json_u64(line, "seq", ok1);
+    cp_out.key_generation = static_cast<std::uint32_t>(extract_json_u64(line, "kgen", ok2));
+    cp_out.timestamp_unix_ms = extract_json_u64(line, "ts", ok3);
+    cp_out.head_hash_hex = extract_json_string(line, "head", ok4);
+    cp_out.checkpoint_hmac_hex = extract_json_string(line, "hmac", ok5);
+    if (!(ok1 && ok2 && ok3 && ok4 && ok5)) return false;
+
+    const auto* key_ptr = keys.key_for_generation(cp_out.key_generation);
+    if (!key_ptr) return false;
+
+    const std::string body = "CP2|" + std::to_string(cp_out.sequence) + "|" +
+                             std::to_string(cp_out.key_generation) + "|" +
+                             std::to_string(cp_out.timestamp_unix_ms) + "|" + cp_out.head_hash_hex;
+    Sha256Digest expected{};
+    Sha256Digest actual{};
+    if (!crypto::from_hex(cp_out.checkpoint_hmac_hex, expected)) return false;
+    if (!crypto::hmac_sha256(*key_ptr,
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+            actual)) return false;
+    return crypto::constant_time_equal(expected, actual);
+}
+
+bool EvidenceVault::save_jsonl(const std::filesystem::path& path) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    try {
+        if (path.has_parent_path()) {
+            std::filesystem::create_directories(path.parent_path());
+        }
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        for (const auto& rec : records_) {
+            out << format_record_jsonl(rec) << "\n";
+        }
+        return out.good();
+    } catch (...) {
+        return false;
+    }
+}
+
+bool EvidenceVault::append_jsonl_line(const std::filesystem::path& path, const VaultRecord& rec) {
+    return write_line_durable(path, format_record_jsonl(rec));
+}
+
+VaultVerifyResult EvidenceVault::verify_jsonl_file(const std::filesystem::path& path,
+                                                   std::span<const std::uint8_t> key) {
+    VaultVerifyResult res;
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        res.first_error = "Unable to open evidence file";
+        return res;
+    }
+
+    std::string expected_prev = kGenesisHash;
+    std::uint64_t expected_seq = 1;
+    std::unordered_set<std::uint64_t> seen_seqs;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+
+        VaultRecord rec;
+        if (!parse_record_jsonl(line, rec)) {
+            ++res.truncated_lines;
+            if (res.first_error.empty()) {
+                res.first_error = "Truncated or malformed record at line " + std::to_string(res.records_checked + 1);
+            }
+            continue;
+        }
+
+        ++res.records_checked;
+        if (!seen_seqs.insert(rec.sequence).second) {
+            ++res.duplicate_sequences;
+            if (res.first_error.empty()) {
+                res.first_error = "Duplicate sequence " + std::to_string(rec.sequence);
+            }
+        }
+        if (rec.sequence != expected_seq) {
+            ++res.sequence_gaps;
+            if (res.first_error.empty()) {
+                res.first_error = "Sequence gap at expected " + std::to_string(expected_seq) +
+                                  ", got " + std::to_string(rec.sequence);
+            }
+        }
+        expected_seq = rec.sequence + 1;
+
+        if (rec.prev_hash_hex != expected_prev) {
+            ++res.hash_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "Prev hash mismatch at seq " + std::to_string(rec.sequence);
+            }
+        }
+
+        const std::string body = canonical_body(rec);
+        Sha256Digest h{};
+        (void)crypto::sha256_string(body, h);
+        if (crypto::to_hex(h) != rec.record_hash_hex) {
+            ++res.hash_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "Record hash mismatch at seq " + std::to_string(rec.sequence);
+            }
+        }
+
+        if (!key.empty()) {
+            Sha256Digest expected_mac{};
+            Sha256Digest actual_mac{};
+            const bool ok_hex = crypto::from_hex(rec.hmac_hex, expected_mac);
+            (void)crypto::hmac_sha256(
+                key,
+                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+                actual_mac);
+            if (!ok_hex || !crypto::constant_time_equal(expected_mac, actual_mac)) {
+                ++res.hmac_mismatches;
+                if (res.first_error.empty()) {
+                    res.first_error = "HMAC mismatch at seq " + std::to_string(rec.sequence);
+                }
+            }
+        }
+
+        expected_prev = rec.record_hash_hex;
+        res.last_sequence = rec.sequence;
+        res.last_key_generation = rec.key_generation;
+        res.last_hash_hex = rec.record_hash_hex;
+    }
+
+    res.valid = (res.records_checked > 0 && res.truncated_lines == 0 &&
+                 res.duplicate_sequences == 0 && res.sequence_gaps == 0 &&
+                 res.hash_mismatches == 0 && res.hmac_mismatches == 0);
+    return res;
+}
+
+VaultVerifyResult EvidenceVault::verify_jsonl_with_keys(const std::filesystem::path& path,
+                                                        const crypto::KeyManager& keys) {
+    VaultVerifyResult res;
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        res.first_error = "Unable to open evidence file";
+        return res;
+    }
+
+    std::string expected_prev = kGenesisHash;
+    std::uint64_t expected_seq = 1;
+    std::unordered_set<std::uint64_t> seen_seqs;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+
+        VaultRecord rec;
+        if (!parse_record_jsonl(line, rec)) {
+            ++res.truncated_lines;
+            if (res.first_error.empty()) {
+                res.first_error = "Truncated or malformed record at line " + std::to_string(res.records_checked + 1);
+            }
+            continue;
+        }
+
+        ++res.records_checked;
+        if (!seen_seqs.insert(rec.sequence).second) {
+            ++res.duplicate_sequences;
+            if (res.first_error.empty()) {
+                res.first_error = "Duplicate sequence " + std::to_string(rec.sequence);
+            }
+        }
+        if (rec.sequence != expected_seq) {
+            ++res.sequence_gaps;
+            if (res.first_error.empty()) {
+                res.first_error = "Sequence gap at expected " + std::to_string(expected_seq) +
+                                  ", got " + std::to_string(rec.sequence);
+            }
+        }
+        expected_seq = rec.sequence + 1;
+
+        if (rec.prev_hash_hex != expected_prev) {
+            ++res.hash_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "Prev hash mismatch at seq " + std::to_string(rec.sequence);
+            }
+        }
+
+        const std::string body = canonical_body(rec);
+        Sha256Digest h{};
+        (void)crypto::sha256_string(body, h);
+        if (crypto::to_hex(h) != rec.record_hash_hex) {
+            ++res.hash_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "Record hash mismatch at seq " + std::to_string(rec.sequence);
+            }
+        }
+
+        const auto* key_ptr = keys.key_for_generation(rec.key_generation);
+        if (!key_ptr) {
+            ++res.hmac_mismatches;
+            if (res.first_error.empty()) {
+                res.first_error = "Missing key generation " + std::to_string(rec.key_generation) +
+                                  " at seq " + std::to_string(rec.sequence);
+            }
+        } else {
+            Sha256Digest expected_mac{};
+            Sha256Digest actual_mac{};
+            const bool ok_hex = crypto::from_hex(rec.hmac_hex, expected_mac);
+            (void)crypto::hmac_sha256(
+                *key_ptr,
+                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+                actual_mac);
+            if (!ok_hex || !crypto::constant_time_equal(expected_mac, actual_mac)) {
+                ++res.hmac_mismatches;
+                if (res.first_error.empty()) {
+                    res.first_error = "HMAC mismatch at seq " + std::to_string(rec.sequence);
+                }
+            }
+        }
+
+        expected_prev = rec.record_hash_hex;
+        res.last_sequence = rec.sequence;
+        res.last_key_generation = rec.key_generation;
+        res.last_hash_hex = rec.record_hash_hex;
+    }
+
+    res.valid = (res.records_checked > 0 && res.truncated_lines == 0 &&
+                 res.duplicate_sequences == 0 && res.sequence_gaps == 0 &&
+                 res.hash_mismatches == 0 && res.hmac_mismatches == 0);
+    return res;
+}
+
+std::uint64_t EvidenceVault::count() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return record_count_;
+}
+
+std::uint64_t EvidenceVault::next_sequence() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return next_seq_;
+}
+
+std::uint32_t EvidenceVault::key_generation() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return key_gen_;
+}
+
+std::string EvidenceVault::head_hash() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return head_hash_hex_;
+}
+
+} // namespace sentinel::forensics

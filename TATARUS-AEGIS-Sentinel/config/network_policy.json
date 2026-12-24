@@ -1,0 +1,6 @@
+{
+  "schema_version": "1.0",
+  "description": "Default Sentinel 1.3.0 network policy (conservative: high-risk C2 candidate ports only; zero standard Windows/HTTPS/DNS ports)",
+  "blocked_ports": [4444, 5555, 6667, 1337],
+  "blocked_ips": []
+}

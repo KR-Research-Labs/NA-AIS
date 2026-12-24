@@ -1,0 +1,14 @@
+{
+  "timestamp": "2026-12-24T14:04:38.1878183+01:00",
+  "target": "172.22.2.247:50571",
+  "sentinel_mode": "Protect",
+  "probe1_connected": true,
+  "probe2_connected": false,
+  "probe2_error": "Ausnahme beim Aufrufen von „EndConnect“ mit „1“ Argument(en): „Der Zugriff auf einen Socket war aufgrund der Zugriffsrechte des Sockets unzulässig.“",
+  "autonomous_block_confirmed": true,
+  "sentinel_rules_created": [
+    "Regelname:                               TAS130_E_C_BCED_ED_50571"
+  ],
+  "ubuntu_receiver": "{}",
+  "sentinel_exit_code": 0
+}

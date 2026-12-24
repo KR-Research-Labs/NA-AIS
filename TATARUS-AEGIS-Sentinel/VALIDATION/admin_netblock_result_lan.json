@@ -1,0 +1,19 @@
+{
+  "timestamp": "2026-12-24T12:31:39.7810421+01:00",
+  "elevated": true,
+  "rule_name": "TAS130_ADMIN_TEST_NETBLOCK_LAN",
+  "program": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  "target": "192.168.178.62:49999",
+  "before_block": {
+    "error": "",
+    "connected": true
+  },
+  "rule_add_exit": 0,
+  "rule_show_exit": 0,
+  "after_block": {
+    "error": "",
+    "connected": true
+  },
+  "rule_removed_exit": 0,
+  "note": "Non-loopback local LAN IP test (zero external traffic)."
+}

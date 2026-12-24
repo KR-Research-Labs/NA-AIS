@@ -1,0 +1,48 @@
+{
+  "product": "TATARUS AEGIS SENTINEL",
+  "version": "1.0.0",
+  "date": "2026-12-24",
+  "host_os": "Microsoft Windows 11 Pro Insider Preview 10.0.29728 Build 29728",
+  "cpu": "AMD Ryzen 5 5600H (6C/12T)",
+  "gpu": "AMD Radeon RX 6500M (OpenCL gfx1034)",
+  "ram_gb": 23.3,
+  "automated_tests": {
+    "total": 22,
+    "passed": 22,
+    "failed": 0,
+    "campaigns": {
+      "SENT-A01_process_monitoring": "PASS",
+      "SENT-A02_memory_integrity_user_mode": "PASS_SCOPED_USER_MODE",
+      "SENT-A03_screenshot_spyware_scenario": "NOT_RUN_REQUIRES_ISOLATED_TEST_HARNESS",
+      "SENT-A04_remote_admin_context": "IMPLEMENTED_NOT_STRESS_TESTED",
+      "SENT-A05_usb_hid_device_enumeration": "PASS",
+      "SENT-A06_network_ipv4_ipv6": "PASS",
+      "SENT-A07_persistence_run_keys": "PASS",
+      "SENT-A08_evidence_vault_tamper_detection": "PASS_100_PERCENT",
+      "SENT-A09_tacmr_antipoison_and_snapshot": "PASS",
+      "SENT-A10_mycelia_opencl_gpu_vs_cpu": "PASS (diff=6.5603e-09)",
+      "SENT-A11_ablation_study": "PASS (synthetic holdout)",
+      "SENT-A12_false_positives_long_run": "NOT_EVALUABLE_LONG_TERM",
+      "SENT-A13_recovery_powerloss_vm": "NOT_EVALUABLE_REQUIRES_ISOLATED_VM",
+      "SENT-A14_endurance_168h": "NOT_RUN",
+      "SENT-A15_tamper_self_check_and_crit_proc": "PASS",
+      "SENT-A16_install_uninstall_pilot": "PASS_USER_MODE_SCRIPTS"
+    }
+  },
+  "collector_self_test": {
+    "valid": true,
+    "saved": true,
+    "head_hash": "0022e4d1dd136d543386ac0579c6586e0133b5890215fc3863287d5ef5d01b4c"
+  },
+  "live_service_3tick": {
+    "mode": "Observe",
+    "ticks": 3,
+    "vault_records": 18,
+    "verify_valid": true,
+    "sequence_gaps": 0,
+    "hash_mismatches": 0,
+    "hmac_mismatches": 0,
+    "working_set_kb": 104948,
+    "mycelia_backend": "OpenCL GPU (gfx1034)"
+  }
+}

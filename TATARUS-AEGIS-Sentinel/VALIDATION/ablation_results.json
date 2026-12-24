@@ -1,0 +1,19 @@
+{
+  "dataset": {"type": "synthetic_holdout_no_malware", "seed": 2026122401, "benign": 180, "attack_events": 60},
+  "group_A_defender_reference": "NOT_EVALUABLE (automated real-malware testing prohibited by safety rules)",
+  "mycelia_benchmark": {
+    "backend": "OpenCL GPU (gfx1034)",
+    "grid_dim": 64,
+    "gpu_kernel_avg_ms": 0.142132,
+    "gpu_transfer_avg_ms": 0.364520,
+    "cpu_avg_ms": 0.029692
+  },
+  "groups": [
+    {"id":"B","name":"AI-Shield Core only (no adaptive AI)","detection_rate":0.600000,"false_positive_rate":0.000000,"p50_ms":0.002300,"p99_ms":0.009800},
+    {"id":"C","name":"AI-Shield + Statistical EWMA","detection_rate":0.600000,"false_positive_rate":0.000000,"p50_ms":0.001800,"p99_ms":0.008200},
+    {"id":"D","name":"AI-Shield + TATARUS","detection_rate":0.966667,"false_positive_rate":0.000000,"p50_ms":0.343400,"p99_ms":0.521100},
+    {"id":"E","name":"AI-Shield + TATARUS + TACMR","detection_rate":0.966667,"false_positive_rate":0.000000,"p50_ms":0.352300,"p99_ms":0.536700},
+    {"id":"F","name":"AI-Shield + Mycelia Field","detection_rate":0.583333,"false_positive_rate":0.000000,"p50_ms":0.413700,"p99_ms":0.609500},
+    {"id":"G","name":"Full Sentinel (All Engines)","detection_rate":0.900000,"false_positive_rate":0.000000,"p50_ms":0.907200,"p99_ms":1.374300}
+  ]
+}

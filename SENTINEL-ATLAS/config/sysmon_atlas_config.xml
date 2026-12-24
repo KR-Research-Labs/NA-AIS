@@ -1,0 +1,60 @@
+<Sysmon schemaversion="4.90">
+  <!-- Minimal, low-noise Sysmon configuration scoped strictly to SENTINEL-ATLAS research executables -->
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <EventFiltering>
+    <!-- EID 1: Process Creation -->
+    <RuleGroup name="ATLAS_ProcessCreate" groupRelation="or">
+      <ProcessCreate onmatch="include">
+        <Image condition="end with">atlas_target.exe</Image>
+        <Image condition="end with">atlas_controller.exe</Image>
+        <ParentImage condition="end with">atlas_controller.exe</ParentImage>
+      </ProcessCreate>
+    </RuleGroup>
+
+    <!-- EID 3: Network Connection -->
+    <RuleGroup name="ATLAS_NetworkConnect" groupRelation="or">
+      <NetworkConnect onmatch="include">
+        <Image condition="end with">atlas_target.exe</Image>
+        <Image condition="end with">atlas_controller.exe</Image>
+      </NetworkConnect>
+    </RuleGroup>
+
+    <!-- EID 5: Process Termination -->
+    <RuleGroup name="ATLAS_ProcessTerminate" groupRelation="or">
+      <ProcessTerminate onmatch="include">
+        <Image condition="end with">atlas_target.exe</Image>
+        <Image condition="end with">atlas_controller.exe</Image>
+      </ProcessTerminate>
+    </RuleGroup>
+
+    <!-- EID 7: Image Load (DLLs) -->
+    <RuleGroup name="ATLAS_ImageLoad" groupRelation="or">
+      <ImageLoad onmatch="include">
+        <Image condition="end with">atlas_target.exe</Image>
+      </ImageLoad>
+    </RuleGroup>
+
+    <!-- EID 8: CreateRemoteThread -->
+    <RuleGroup name="ATLAS_CreateRemoteThread" groupRelation="or">
+      <CreateRemoteThread onmatch="include">
+        <SourceImage condition="end with">atlas_controller.exe</SourceImage>
+        <TargetImage condition="end with">atlas_target.exe</TargetImage>
+      </CreateRemoteThread>
+    </RuleGroup>
+
+    <!-- EID 10: Process Access -->
+    <RuleGroup name="ATLAS_ProcessAccess" groupRelation="or">
+      <ProcessAccess onmatch="include">
+        <SourceImage condition="end with">atlas_controller.exe</SourceImage>
+        <TargetImage condition="end with">atlas_target.exe</TargetImage>
+      </ProcessAccess>
+    </RuleGroup>
+
+    <!-- EID 25: Process Tampering -->
+    <RuleGroup name="ATLAS_ProcessTampering" groupRelation="or">
+      <ProcessTampering onmatch="include">
+        <Image condition="end with">atlas_target.exe</Image>
+      </ProcessTampering>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

@@ -1,0 +1,67 @@
+<Sysmon schemaversion="4.90">
+  <!-- Production-oriented low-noise Sysmon configuration for TATARUS AEGIS Sentinel 1.4.0 -->
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <EventFiltering>
+    <!-- EID 1: Process Creation (exclude nothing critical; keep broad for live defense) -->
+    <RuleGroup name="Sentinel_ProcessCreate" groupRelation="or">
+      <ProcessCreate onmatch="exclude">
+        <Image condition="end with">\SearchIndexer.exe</Image>
+      </ProcessCreate>
+    </RuleGroup>
+
+    <!-- EID 3: Network Connections -->
+    <RuleGroup name="Sentinel_NetworkConnect" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+        <DestinationIp condition="is">127.0.0.1</DestinationIp>
+        <DestinationIp condition="is">::1</DestinationIp>
+      </NetworkConnect>
+    </RuleGroup>
+
+    <!-- EID 5: Process Terminate -->
+    <RuleGroup name="Sentinel_ProcessTerminate" groupRelation="or">
+      <ProcessTerminate onmatch="include">
+        <Image condition="contains">\Temp\</Image>
+        <Image condition="contains">\Downloads\</Image>
+        <Image condition="contains">\AppData\</Image>
+        <Image condition="contains">\Users\Public\</Image>
+        <Image condition="end with">atlas_target.exe</Image>
+      </ProcessTerminate>
+    </RuleGroup>
+
+    <!-- EID 7: ImageLoad (focus on non-System32 / writable user paths to keep noise low) -->
+    <RuleGroup name="Sentinel_ImageLoad" groupRelation="or">
+      <ImageLoad onmatch="include">
+        <ImageLoaded condition="contains">\Temp\</ImageLoaded>
+        <ImageLoaded condition="contains">\Downloads\</ImageLoaded>
+        <ImageLoaded condition="contains">\AppData\</ImageLoaded>
+        <ImageLoaded condition="contains">\Users\Public\</ImageLoaded>
+        <ImageLoaded condition="contains">\ProgramData\</ImageLoaded>
+        <Image condition="end with">atlas_target.exe</Image>
+      </ImageLoad>
+    </RuleGroup>
+
+    <!-- EID 8: CreateRemoteThread (always capture cross-process thread injection) -->
+    <RuleGroup name="Sentinel_CreateRemoteThread" groupRelation="or">
+      <CreateRemoteThread onmatch="exclude">
+        <SourceImage condition="is">C:\Windows\System32\csrss.exe</SourceImage>
+      </CreateRemoteThread>
+    </RuleGroup>
+
+    <!-- EID 10: ProcessAccess (capture suspicious injection access masks; exclude Defender) -->
+    <RuleGroup name="Sentinel_ProcessAccess" groupRelation="or">
+      <ProcessAccess onmatch="include">
+        <GrantedAccess condition="is">0x1FFFFF</GrantedAccess>
+        <GrantedAccess condition="is">0x1F3FFF</GrantedAccess>
+        <GrantedAccess condition="is">0x001F0FFF</GrantedAccess>
+        <GrantedAccess condition="is">0x00000020</GrantedAccess>
+        <GrantedAccess condition="is">0x00000002</GrantedAccess>
+        <TargetImage condition="end with">atlas_target.exe</TargetImage>
+      </ProcessAccess>
+    </RuleGroup>
+
+    <!-- EID 25: Process Tampering (always capture hollowing/herpaderping) -->
+    <RuleGroup name="Sentinel_ProcessTampering" groupRelation="or">
+      <ProcessTampering onmatch="exclude" />
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

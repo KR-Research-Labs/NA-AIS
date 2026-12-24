@@ -1,0 +1,194 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MDraft KR Export</title><style>body{font:16px/1.6 system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;max-width:960px;margin:32px auto;padding:0 24px}h1,h2,h3{color:#93c5fd;border-bottom:1px solid #334155;padding-bottom:8px}pre{background:#1e293b;padding:16px;border-radius:8px;overflow-x:auto}code{background:#1e293b;padding:2px 6px;border-radius:4px;color:#7dd3fc;font-family:monospace}blockquote{border-left:4px solid #3b82f6;margin:16px 0;padding:8px 16px;background:#1e293b;color:#cbd5e1}table{width:100%;border-collapse:collapse;margin:16px 0;background:#1e293b;border:1px solid #334155}th,td{padding:8px 12px;border:1px solid #334155;text-align:left}th{background:#334155;color:#f8fafc}hr{border:0;border-top:1px solid #334155;margin:24px 0}</style><body>
+<h1>TATARUS AEGIS Sentinel</h1>
+
+<p>&lt;p align=&quot;center&quot;&gt;</p>
+<p>  &lt;strong&gt;Adaptive Host Immune System &amp;amp; Independent Forensic Observer for Windows 11 x64&lt;/strong&gt;&lt;br /&gt;</p>
+<p>  &lt;em&gt;Version 1.4.0 — Fused Immunity&lt;/em&gt;</p>
+<p>&lt;/p&gt;</p>
+
+<p>&lt;p align=&quot;center&quot;&gt;</p>
+<p>  &lt;img alt=&quot;Platform&quot; src=&quot;https://img.shields.io/badge/platform-Windows%2011%20x64-0078D6?style=flat-square&amp;logo=windows&quot; /&gt;</p>
+<p>  &lt;img alt=&quot;Standard&quot; src=&quot;https://img.shields.io/badge/C%2B%2B-23%20(%2FW4%20%2FWX)-00599C?style=flat-square&amp;logo=cplusplus&quot; /&gt;</p>
+<p>  &lt;img alt=&quot;Version&quot; src=&quot;https://img.shields.io/badge/version-1.4.0--Fused%20Immunity-2ea44f?style=flat-square&quot; /&gt;</p>
+<p>  &lt;img alt=&quot;RAM&quot; src=&quot;https://img.shields.io/badge/live%20RAM-~17%20MB-informational?style=flat-square&quot; /&gt;</p>
+<p>  &lt;img alt=&quot;Cloud&quot; src=&quot;https://img.shields.io/badge/cloud%20dependency-none%20(100%25%20local)-success?style=flat-square&quot; /&gt;</p>
+<p>  &lt;img alt=&quot;Installer&quot; src=&quot;https://img.shields.io/badge/installer-WiX%20MSI%20%2B%20Portable-5C2D91?style=flat-square&quot; /&gt;</p>
+<p>&lt;/p&gt;</p>
+
+<p>---</p>
+
+<h2>Overview</h2>
+
+<p>**TATARUS AEGIS Sentinel** is a native C++23 adaptive endpoint defense platform and independent forensic observer developed by **Ralf Krümmel** at **KR Research Labs**.</p>
+
+<p>It originated from a real-world **screenshot-injection spyware incident** reported by an acquaintance — a class of threat that injects into legitimate running processes, captures screen data silently, and exfiltrates it without leaving obvious file signatures. Instead of relying solely on static virus signatures, Sentinel observes **system behavior, temporal event sequences, process identity, and authorized context** — running **100% locally** with zero cloud requirement and zero external LLM dependency.</p>
+
+<blockquote>**Deutsch:** Eine vollständige, allgemeinverständliche System- und Schutzdokumentation findest du in [`DOCUMENTATION/TATARUS_AEGIS_SENTINEL_1.4.0_DOKUMENTATION.md`](DOCUMENTATION/TATARUS_AEGIS_SENTINEL_1.4.0_DOKUMENTATION.md).</blockquote>
+
+<p>---</p>
+
+<h2>Architecture</h2>
+
+<pre><code>flowchart LR
+    subgraph Sensors[&quot;1. Fused Windows Telemetry&quot;]
+        P[&quot;User-Mode Polling\n(Toolhelp32, VirtualQueryEx,\nIP Helper, SetupAPI)&quot;]
+        E[&quot;ETW Real-Time\n(Kernel-Process)&quot;]
+        S[&quot;NERVUS Sysmon Bridge\n(EvtSubscribe: EID 1,3,5,7,8,10,25)&quot;]
+    end
+
+    subgraph Core[&quot;2. Immune &amp; Correlation Core&quot;]
+        B[&quot;Prioritized Event Bus\n&amp; Sensor Fusion Engine&quot;]
+        A[&quot;AI-Shield Core\n(Causal Graph &amp; Audit Chain)&quot;]
+        T[&quot;TATARUS / NERVUS / TACMR\n(Process-Isolated Dynamics)&quot;]
+        M[&quot;Mycelia Field Engine\n(CPU Default / OpenCL)&quot;]
+    end
+
+    subgraph Control[&quot;3. Deterministic Enforcement &amp; Forensics&quot;]
+        G[&quot;Deterministic Policy Gate\n(Observe / Protect)&quot;]
+        EN[&quot;Enforcement Engine\n(App-Scoped Firewall, Suspend, WAL Quarantine)&quot;]
+        V[&quot;Evidence Vault V2\n(SHA-256 + HMAC, DPAPI/CNG Keys)&quot;]
+        UI[&quot;Native Win32 Dashboard\n&amp; System Tray Alerts&quot;]
+    end
+
+    P --&gt; B
+    E --&gt; B
+    S --&gt; B
+    B --&gt; A --&gt; G
+    B --&gt; T --&gt; G
+    B --&gt; M --&gt; G
+    G --&gt; EN
+    G --&gt; V
+    V --&gt; UI
+</code></pre>
+
+<h3>Core Components</h3>
+<table>
+<tr><td>Component</td><td>Responsibility</td></tr>
+<tr><td>**`sensors/windows_sensors`**</td><td>Live process, SHA-256, Authenticode, TCP/UDP IPv4/IPv6, USB/HID, persistence &amp; round-robin RWX memory scanner</td></tr>
+<tr><td>**`sensors/etw_sensor`**</td><td>Native `Microsoft-Windows-Kernel-Process` ETW consumer with real `FILETIME` event timestamps</td></tr>
+<tr><td>**`sensors/sysmon_bridge`**</td><td>Native C++23 `EvtSubscribe` bridge (`SysmonEventReader`, `SysmonEventDecoder`, `ProcessIdentityResolver`, `NervusSysmonAdapter`, `SensorFusionEngine`, `TelemetryQualityMonitor`) with context-aware weighting (`GrantedAccess` bitmask, `System32` vs. writable DLL paths, trusted OS/AV dampening)</td></tr>
+<tr><td>**`adapters/ai_shield`**</td><td>Static integration of AI-Shield Core (causal graph, audit chain, policy contracts)</td></tr>
+<tr><td>**`immune/tatarus_immune_core`**</td><td>Static integration of `TATARUS-Research` (`NERVUS`, neural network, physiology, cognition, time-normalized dynamics, process-isolated threat load)</td></tr>
+<tr><td>**`adapters/tacmr`**</td><td>Authenticated contextual memory with anti-poisoning and trust revocation</td></tr>
+<tr><td>**`adapters/mycelia`**</td><td>Spatio-temporal anomaly field (deterministic CPU default; optional OpenCL backend verified on AMD Radeon RX 6500M)</td></tr>
+<tr><td>**`policy/deterministic_policy_gate`**</td><td>Enforces hard rule invariants — AI scores alone **never** trigger automatic process containment or quarantine</td></tr>
+<tr><td>**`enforcement/enforcement_engine`**</td><td>Handle-bound `PID + FILETIME` `NtSuspendProcess`, fail-closed HMAC-WAL transactional quarantine, app-scoped `TAS130_*` Windows Firewall rules</td></tr>
+<tr><td>**`forensics/evidence_vault`**</td><td>Restart-safe chained JSONL vault with monotonic sequences, checkpoints, key rotation (`DPAPI`/`CNG`), and corruption lock</td></tr>
+<tr><td>**`gui/main.cpp`**</td><td>Lightweight native Win32 dashboard (`DE/EN`), live 8×8 Mycelia heatmap, System Tray icon (`--minimized` autostart), deduplicated threshold alerts (`NIF_INFO`)</td></tr>
+</table>
+
+<p>---</p>
+
+<h2>Verified Empirical Results</h2>
+
+<p>All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu WSL 2** using the independent blind adversary-emulation lab **`SENTINEL-ATLAS v1.5.0`** (benign, disposable-child stimuli only — no malware, no simulated detections).</p>
+
+<h3>1. Controlled 4-Group Sensory Ablation (156 Real Trials, Identical Seed `202612241340`)</h3>
+<p>*TATARUS itself was left completely unchanged across all four groups.*</p>
+
+<table>
+<tr><td>Group</td><td>Live RAM</td><td>ETW Events</td><td>Sysmon Events</td><td>Bus Delivered</td><td>`ATLAS-06` (`CreateRemoteThread`)</td><td>`ATLAS-04` (225 ms Self-APC)</td><td>`CTRL-01` False Positives</td></tr>
+<tr><td>**`A_PollingOnly`**</td><td>14.7 MiB</td><td>0</td><td>0</td><td>556</td><td>0 / 3</td><td>0 / 3</td><td>**0 / 3**</td></tr>
+<tr><td>**`B_PollingAndETW`**</td><td>16.7 MiB</td><td>343</td><td>0</td><td>749</td><td>0 / 3</td><td>1 / 3</td><td>**0 / 3**</td></tr>
+<tr><td>**`C_PollingSysmon`**</td><td>17.4 MiB</td><td>0</td><td>1,486</td><td>1,884</td><td>2 / 3</td><td>2 / 3</td><td>**0 / 3**</td></tr>
+<tr><td>**`D_FullFusion`**</td><td>**19.2 MiB**</td><td>**343**</td><td>**1,492**</td><td>**2,220**</td><td>**3 / 3 (146–365 ms)**</td><td>**3 / 3 (100%)**</td><td>**0 / 3 (0.00%)**</td></tr>
+</table>
+
+<h3>2. Elevated `Protect`-Mode End-to-End Validation</h3>
+<p>&bull; **Autonomous Cross-OS Network Block (`172.22.2.247:50571`, Ubuntu WSL 2):**</p>
+<p>  - `probe1_connected`: `true` → rule `TAS130_E_C_BCED_ED_50571` created autonomously → `probe2_connected`: `false` (`WSAEACCES`) → `autonomous_block_confirmed: true`.</p>
+<p>&bull; **Noisy Benign Controls:** `0 / 3` false positives across `CTRL-01`, `CTRL-02` (DLL + RDP enum), and `CTRL-03` (USB enum + self-APC).</p>
+<p>&bull; **Cross-OS Payload Integrity:** `6 / 6` transfers verified on Ubuntu WSL 2 via exact nonce + SHA-256.</p>
+<p>&bull; **Automated Test Suites (`v1.4.0`, MSVC `/W4 /WX`, 0 warnings):**</p>
+<p>  - `sentinel_tests.exe`: **28 / 28 PASS** (incl. OpenCL RX 6500M `gfx1034`, `diff = 6.5603e-09`)</p>
+<p>  - `sentinel_vi_suite.exe`: **12 / 12 PASS** (100 restarts, 10,001 events, key rotation, 4×250 parallel vault writes)</p>
+<p>  - `sentinel_real_e2e.exe` &amp; `sentinel_collector.exe --self-test`: **PASS**</p>
+
+<p>---</p>
+
+<h2>Installation (Windows 11 x64)</h2>
+
+<h3>Option A — WiX MSI Installer (Recommended for Live Protection)</h3>
+<pre><code># Run in Administrator PowerShell:
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\installer\INSTALL_SENTINEL.ps1 -Mode Protect -InstallSysmon
+</code></pre>
+<p>Or double-click `TATARUS-AEGIS-Sentinel-1.4.0-x64.msi` for the interactive WiX wizard.</p>
+<p>&bull; Installs binaries to `C:\Program Files\TATARUS AEGIS Sentinel\bin\`</p>
+<p>&bull; Stores config &amp; evidence in `C:\ProgramData\TATARUS AEGIS Sentinel\` (restricted ACL via language-independent SIDs: `SYSTEM` &amp; `Administrators` full access, `Users` read-only)</p>
+<p>&bull; Registers and starts the automatic Windows SCM service `TatarusAegisSentinel`</p>
+<p>&bull; Adds Start Menu shortcut and System Tray autostart (`--minimized`)</p>
+
+<p>To uninstall cleanly (preserving forensic evidence by default; pass `-PurgeData` to remove):</p>
+<pre><code>pwsh -NoProfile -ExecutionPolicy Bypass -File .\installer\UNINSTALL_SENTINEL.ps1
+</code></pre>
+
+<h3>Option B — Portable Release</h3>
+<p>Extract `TATARUS-AEGIS-Sentinel-1.4.0-Windows-x64.zip` anywhere and run:</p>
+<p>&bull; `START.cmd` — starts background service (`Observe` mode, local `runtime\` folder)</p>
+<p>&bull; `START_GUI.cmd` — launches dashboard &amp; System Tray icon</p>
+<p>&bull; `STOP.cmd` — performs graceful shutdown with final Evidence Vault checkpoint</p>
+
+<p>---</p>
+
+<h2>Building from Source</h2>
+
+<h3>Prerequisites</h3>
+<p>&bull; Windows 11 x64</p>
+<p>&bull; Visual Studio 2022 (MSVC C++23 toolchain, Windows 11 SDK) + CMake ≥ 3.24</p>
+<p>&bull; Optional (for MSI builds): WiX Toolset v4/v7 (`wix.exe` + `WixToolset.UI.wixext`)</p>
+<p>&bull; Optional (for Sysmon fusion): Microsoft Sysinternals Sysmon (`sysmon64.exe`)</p>
+
+<h3>Build All Binaries &amp; Run Tests</h3>
+<p>From the self-contained developer archive root:</p>
+<pre><code>pwsh -NoProfile -ExecutionPolicy Bypass -File .\BUILD_ALL.ps1
+</code></pre>
+<p>Or build Sentinel directly with CMake:</p>
+<pre><code>cmake -S . -B build -A x64
+cmake --build build --config Release
+.\build\Release\sentinel_tests.exe
+.\build\Release\sentinel_vi_suite.exe
+.\build\Release\sentinel_real_e2e.exe
+.\build\Release\sentinel_collector.exe --self-test
+</code></pre>
+
+<h3>Rebuild the WiX MSI Installer</h3>
+<pre><code>pwsh -NoProfile -ExecutionPolicy Bypass -File .\installer\BUILD_MSI.ps1
+</code></pre>
+
+<p>---</p>
+
+<h2>Honest Scope &amp; Security Boundaries</h2>
+
+<p>&bull; **User-mode + signed Microsoft Sysmon:** No unsigned experimental kernel drivers are installed. Sentinel runs safely alongside Windows Defender, Secure Boot, HVCI, and UAC without disabling any built-in protection.</p>
+<p>&bull; **Network enforcement scope:** App-scoped Windows Firewall rules (`TAS130_*`) reliably block outbound connections to external hosts (`WSAEACCES`). Loopback (`127.0.0.1`) traffic bypasses this layer and requires a signed WFP driver for full interception.</p>
+<p>&bull; **Distribution hardening:** Before public/commercial rollout, add Authenticode code signing certificates and HMAC-signed `network_policy.json.hmac` policies.</p>
+<p>&bull; **No secrets in releases:** All release and developer archives are verified to contain zero `.key`, `.dpapi`, `.jsonl`, `.wal`, or runtime vault files.</p>
+
+<p>---</p>
+
+<h2>Documentation Index</h2>
+
+<p>&bull; **Full System Documentation (DE):** [`DOCUMENTATION/TATARUS_AEGIS_SENTINEL_1.4.0_DOKUMENTATION.md`](DOCUMENTATION/TATARUS_AEGIS_SENTINEL_1.4.0_DOKUMENTATION.md)</p>
+<p>&bull; **4-Group Sensory Ablation Report:** `SENTINEL-ATLAS/VALIDATION/SENSORY_ABLATION_V160_CONTEXT_AWARE_REPORT.md`</p>
+<p>&bull; **Sysmon vs. Sentinel Baseline Report:** `SENTINEL-ATLAS/VALIDATION/ATLAS_V150_SYSMON_REPORT.md`</p>
+<p>&bull; **Developer Archive Guide:** `DEVELOPER_README.md` (included in `Developer-Full.zip`)</p>
+
+<p>---</p>
+
+<h2>License &amp; Attribution</h2>
+
+<p>Developed by **Ralf Krümmel** — **KR Research Labs**.</p>
+
+<p>This project integrates static, read-only components from sibling research projects with their respective licenses:</p>
+<p>&bull; **AI-Shield Core** — Apache License 2.0</p>
+<p>&bull; **CC_OpenCl_Enterprise (OpenCL headers)** — Apache License 2.0</p>
+<p>&bull; **TATARUS-Research (`NERVUS`, SNN, `TACMR`)** — GNU General Public License v3.0 (GPLv3)</p>
+
+<p>Because GPLv3 components are statically linked into the native executables, combined binary distributions must comply with GPLv3 obligations.</p>
+
+<p>---</p>
+
+<p>&lt;p align=&quot;center&quot;&gt;</p>
+<p>  &lt;sub&gt;Built with precision &amp;amp; empirical rigor — KR Research Labs · Windows 11 x64&lt;/sub&gt;</p>
+<p>&lt;/p&gt;</p>
+</body></html>

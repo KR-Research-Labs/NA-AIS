@@ -1,0 +1,12 @@
+{
+  "timestamp": "2026-12-24T12:44:27.3394047+01:00",
+  "sender_os": "Windows 11 x64",
+  "receiver_os": "Ubuntu WSL2 (Linux 5.15 x86_64)",
+  "receiver_target": "172.22.2.247:50555",
+  "connected": true,
+  "sent_bytes": 200,
+  "captured_by_windows_tcp_api": true,
+  "capture_detail": "OwningPID=28252 State=Established Remote=172.22.2.247:50555",
+  "detection_latency_ms": 2111,
+  "ubuntu_receiver_report": "{\"receiver_os\": \"Ubuntu-WSL2\", \"peer_ip\": \"172.22.0.1\", \"peer_port\": 54776, \"chunks\": 5, \"bytes_received\": 200, \"t_accept\": 1798112667.3535607, \"t_end\": 1798112669.8716805}"
+}

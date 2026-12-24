@@ -1,0 +1,12 @@
+{
+  "timestamp": "2026-12-24T12:55:32.6280271+01:00",
+  "target": "172.22.2.247:50556",
+  "probe1_connected": true,
+  "probe2_connected": false,
+  "probe2_error": "Ausnahme beim Aufrufen von „Connect“ mit „2“ Argument(en): „Der Zugriff auf einen Socket war aufgrund der Zugriffsrechte des Sockets unzulässig. [::ffff:172.22.2.247]:50556“",
+  "autonomous_block_confirmed": true,
+  "sentinel_rules_found": [
+    "Regelname:                               TAS130_E_C_BCED_ED_50556"
+  ],
+  "ubuntu_receiver": "NO_DATA"
+}

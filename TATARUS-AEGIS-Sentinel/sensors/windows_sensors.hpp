@@ -1,0 +1,81 @@
+#pragma once
+
+#include "../core/sentinel_types.hpp"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace sentinel::sensors {
+
+struct SensorSnapshot final {
+    std::uint64_t timestamp_unix_ms = 0;
+    std::uint64_t monotonic_ns = 0;
+    std::vector<ProcessRecord> processes;
+    std::vector<NetworkRecord> connections;
+    std::vector<DeviceRecord> devices;
+    std::vector<std::string> remote_admin_sessions;
+    std::vector<std::string> persistence_entries;
+    std::vector<SensoryEvent> new_events;
+    std::array<SensorStatusSnapshot, static_cast<std::size_t>(SensorId::Count)> statuses{};
+};
+
+class WindowsSensorSuite final {
+public:
+    WindowsSensorSuite();
+
+    // Sets the path to Sentinel's own executable and config for tamper self-checking.
+    void set_self_integrity_targets(const std::filesystem::path& exe_path,
+                                    const std::filesystem::path& config_path);
+
+    // Captures one real read-only telemetry pass across all 7 NERVUS sensors.
+    [[nodiscard]] SensorSnapshot collect();
+
+    // Returns true if the given process name is a protected critical Windows process.
+    [[nodiscard]] static bool is_critical_windows_process(std::string_view name) noexcept;
+
+    // Optional: authorize a device instance ID or maintenance window note.
+    void set_maintenance_window_active(bool active) noexcept { maintenance_window_ = active; }
+    [[nodiscard]] bool maintenance_window_active() const noexcept { return maintenance_window_; }
+
+    // Policy-driven network rule violations detected directly by the real Windows network sensor
+    void add_blocked_network_port(std::uint16_t port) { blocked_ports_.insert(port); }
+    void add_blocked_network_ip(const std::string& ip) { if (!ip.empty()) blocked_ips_.insert(ip); }
+    void clear_blocked_network_ports() noexcept { blocked_ports_.clear(); }
+    void clear_blocked_network_ips() noexcept { blocked_ips_.clear(); }
+
+private:
+    void collect_processes(SensorSnapshot& snap);
+    void collect_memory_integrity(SensorSnapshot& snap);
+    void collect_network(SensorSnapshot& snap);
+    void collect_devices(SensorSnapshot& snap);
+    void collect_remote_admin(SensorSnapshot& snap);
+    void collect_persistence(SensorSnapshot& snap);
+    void collect_tamper(SensorSnapshot& snap);
+
+    std::uint64_t next_seq_ = 1;
+    std::unordered_map<std::uint32_t, ProcessRecord> known_procs_;
+    std::unordered_set<std::string> known_conn_keys_;
+    std::unordered_set<std::string> known_device_ids_;
+    std::unordered_set<std::string> known_persistence_;
+    std::unordered_set<std::uint16_t> blocked_ports_;
+    std::unordered_set<std::string> blocked_ips_;
+    std::unordered_map<std::string, std::uint64_t> conn_counts_;
+    std::unordered_map<std::string, std::string> file_hash_cache_;
+    std::unordered_map<std::string, bool> file_sig_cache_;
+    std::array<SensorStatusSnapshot, static_cast<std::size_t>(SensorId::Count)> statuses_{};
+
+    std::filesystem::path self_exe_path_;
+    std::filesystem::path self_cfg_path_;
+    std::string baseline_exe_hash_;
+    std::string baseline_cfg_hash_;
+    std::size_t mem_cursor_ = 0; // Fair round-robin memory scan cursor
+    bool maintenance_window_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace sentinel::sensors
