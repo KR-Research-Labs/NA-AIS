@@ -1,0 +1,155 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="TATARUS AEGIS Sentinel (Kernel Lab Edition)"
+           Manufacturer="KR Research Labs (Ralf Kruemmel)"
+           Version="1.4.0.0"
+           UpgradeCode="9C3D6E02-5F4B-4D7A-8B2E-3C9F7A1D1400"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="TATARUS AEGIS Sentinel 1.4.0 - Kernel Lab Edition (incl. WDK drivers, manual activation only)"
+                        Manufacturer="KR Research Labs" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TATARUS AEGIS Sentinel (Kernel Lab Edition) is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="SENTINEL_MODE" Value="Observe" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="TATARUS AEGIS Sentinel">
+        <Directory Id="BINFOLDER" Name="bin" />
+        <Directory Id="KERNELFOLDER" Name="kernel" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATAFOLDER" Name="TATARUS AEGIS Sentinel">
+        <Directory Id="CONFIGFOLDER" Name="config" />
+        <Directory Id="RUNTIMEFOLDER" Name="runtime" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="TATARUS AEGIS Sentinel" />
+    </StandardDirectory>
+
+    <!-- User-mode binaries + automatic SCM service -->
+    <ComponentGroup Id="SentinelBinaries" Directory="BINFOLDER">
+      <Component Id="CmpSentinelService" Guid="8F41C2A0-22D4-4E8B-9F12-140000000001">
+        <File Id="FileSentinelService"
+              Source="..\build\Release\sentinel_service.exe"
+              KeyPath="yes" />
+        <ServiceInstall Id="InstallTatarusAegisSentinel"
+                        Name="TatarusAegisSentinel"
+                        DisplayName="TATARUS AEGIS Sentinel 1.4.0"
+                        Description="Adaptive Host Immune System &amp; Independent Forensic Observer (ETW + Sysmon Fusion)"
+                        Type="ownProcess"
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal"
+                        Arguments="--scm --mode [SENTINEL_MODE] --interval-ms 250 --runtime-dir &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\runtime&quot; --net-policy &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\config\network_policy.json&quot;" />
+        <ServiceControl Id="ControlTatarusAegisSentinel"
+                        Name="TatarusAegisSentinel"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+
+      <Component Id="CmpSentinelGui" Guid="8F41C2A0-22D4-4E8B-9F12-140000000002">
+        <File Id="FileSentinelGui"
+              Source="..\build\Release\sentinel_gui.exe"
+              KeyPath="yes" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                       Name="TatarusAegisSentinelTray"
+                       Type="string"
+                       Value="&quot;[BINFOLDER]sentinel_gui.exe&quot; --minimized" />
+      </Component>
+
+      <Component Id="CmpSentinelCollector" Guid="8F41C2A0-22D4-4E8B-9F12-140000000003">
+        <File Id="FileSentinelCollector" Source="..\build\Release\sentinel_collector.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSentinelVerify" Guid="8F41C2A0-22D4-4E8B-9F12-140000000004">
+        <File Id="FileSentinelVerify" Source="..\build\Release\sentinel_verify.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSentinelTests" Guid="8F41C2A0-22D4-4E8B-9F12-140000000005">
+        <File Id="FileSentinelTests" Source="..\build\Release\sentinel_tests.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSentinelViSuite" Guid="8F41C2A0-22D4-4E8B-9F12-140000000006">
+        <File Id="FileSentinelViSuite" Source="..\build\Release\sentinel_vi_suite.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSentinelRealE2E" Guid="8F41C2A0-22D4-4E8B-9F12-140000000007">
+        <File Id="FileSentinelRealE2E" Source="..\build\Release\sentinel_real_e2e.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSentinelBenchmark" Guid="8F41C2A0-22D4-4E8B-9F12-140000000008">
+        <File Id="FileSentinelBenchmark" Source="..\build\Release\sentinel_benchmark.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSentinelTestlab" Guid="8F41C2A0-22D4-4E8B-9F12-140000000009">
+        <File Id="FileSentinelTestlab" Source="..\build\Release\sentinel_testlab.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Staged WDK kernel drivers (NOT auto-loaded on install; manual activation only for test-signing environments) -->
+    <ComponentGroup Id="KernelLabDrivers" Directory="KERNELFOLDER">
+      <Component Id="CmpDrvProcessGuard" Guid="8F41C2A0-22D4-4E8B-9F12-140000000020">
+        <File Id="FileDrvProcessGuard" Source="..\build_kernel\AIShieldProcessGuard\AIShieldProcessGuard.sys" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpDrvWfp" Guid="8F41C2A0-22D4-4E8B-9F12-140000000021">
+        <File Id="FileDrvWfp" Source="..\build_kernel\AIShieldWfp\AIShieldWfp.sys" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpDrvMiniFilter" Guid="8F41C2A0-22D4-4E8B-9F12-140000000022">
+        <File Id="FileDrvMiniFilter" Source="..\build_kernel\AIShieldMiniFilter\AIShieldMiniFilter.sys" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpInfWfp" Guid="8F41C2A0-22D4-4E8B-9F12-140000000023">
+        <File Id="FileInfWfp" Source="..\..\deps\AI-Shield\platform\windows\installer\ai_shield_wfp.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpInfMiniFilter" Guid="8F41C2A0-22D4-4E8B-9F12-140000000024">
+        <File Id="FileInfMiniFilter" Source="..\..\deps\AI-Shield\platform\windows\installer\ai_shield_minifilter.inf" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpEnableKernelScript" Guid="8F41C2A0-22D4-4E8B-9F12-140000000025">
+        <File Id="FileEnableKernelScript" Source="..\installer\ENABLE_KERNEL_DRIVERS_LAB.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpDisableKernelScript" Guid="8F41C2A0-22D4-4E8B-9F12-140000000026">
+        <File Id="FileDisableKernelScript" Source="..\installer\DISABLE_KERNEL_DRIVERS_LAB.ps1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="SentinelConfigData">
+      <Component Id="CmpNetworkPolicy" Directory="CONFIGFOLDER" Guid="8F41C2A0-22D4-4E8B-9F12-140000000010" NeverOverwrite="yes" Permanent="yes">
+        <File Id="FileNetworkPolicy" Source="..\config\network_policy.json" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpSysmonConfig" Directory="CONFIGFOLDER" Guid="8F41C2A0-22D4-4E8B-9F12-140000000011">
+        <File Id="FileSysmonConfig" Source="..\installer\sysmon_sentinel_config.xml" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpRuntimeDir" Directory="RUNTIMEFOLDER" Guid="8F41C2A0-22D4-4E8B-9F12-140000000012" Permanent="yes">
+        <CreateFolder />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="CmpStartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="8F41C2A0-22D4-4E8B-9F12-140000000013">
+      <Shortcut Id="ShortcutSentinelGui"
+                Name="TATARUS AEGIS Sentinel"
+                Description="Open TATARUS AEGIS Sentinel 1.4.0 Live Dashboard"
+                Target="[BINFOLDER]sentinel_gui.exe"
+                WorkingDirectory="BINFOLDER" />
+      <RemoveFolder Id="RemoveAppProgramsFolder" On="uninstall" />
+      <RegistryValue Root="HKLM"
+                     Key="Software\KR Research Labs\TATARUS AEGIS Sentinel"
+                     Name="kernel_lab_installed"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+    </Component>
+
+    <Feature Id="ProductFeature" Title="TATARUS AEGIS Sentinel 1.4.0 (Kernel Lab Edition)" Level="1">
+      <ComponentGroupRef Id="SentinelBinaries" />
+      <ComponentGroupRef Id="KernelLabDrivers" />
+      <ComponentGroupRef Id="SentinelConfigData" />
+      <ComponentRef Id="CmpStartMenuShortcut" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+  </Package>
+</Wix>

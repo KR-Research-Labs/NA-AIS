@@ -378,11 +378,25 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
             ev.sensor = SensorId::MemoryIntegrity;
             ev.quality = SensorHealth::Active;
             ev.pid = proc.pid;
+            ev.creation_time_ft = proc.creation_time_ft;
+            ev.session_id = proc.session_id;
             ev.process_name = proc.name;
             ev.image_path = proc.path;
+            ev.trust_status = proc.trust_status;
+            ev.signed_trusted = proc.signed_trusted;
+            ev.is_signed = proc.is_signed;
+            ev.signature_valid = proc.signature_valid;
+            ev.trusted_publisher = proc.trusted_publisher;
+            ev.authorized_by_policy = proc.authorized_by_policy;
+            ev.revoked = proc.revoked;
             ev.source_api = "VirtualQueryEx (User-Mode RoundRobin)";
             ev.detail = "Private RWX memory regions observed: " + std::to_string(rwx_count);
-            ev.severity_hint = std::min(1.0, 0.30 + 0.12 * static_cast<double>(rwx_count));
+            if (proc.signed_trusted && !proc.revoked) {
+                ev.severity_hint = std::min(0.15, 0.04 + 0.02 * static_cast<double>(rwx_count));
+                ev.is_discrete_impulse = false;
+            } else {
+                ev.severity_hint = std::min(1.0, 0.30 + 0.12 * static_cast<double>(rwx_count));
+            }
             ev.features[1] = ev.severity_hint;
             snap.new_events.push_back(std::move(ev));
             ++st.events_collected;
@@ -447,6 +461,13 @@ void WindowsSensorSuite::collect_network(SensorSnapshot& snap) {
                         ev.image_path = mit->second->path;
                         ev.creation_time_ft = mit->second->creation_time_ft;
                         ev.session_id = mit->second->session_id;
+                        ev.trust_status = mit->second->trust_status;
+                        ev.signed_trusted = mit->second->signed_trusted;
+                        ev.is_signed = mit->second->is_signed;
+                        ev.signature_valid = mit->second->signature_valid;
+                        ev.trusted_publisher = mit->second->trusted_publisher;
+                        ev.authorized_by_policy = mit->second->authorized_by_policy;
+                        ev.revoked = mit->second->revoked;
                     }
                     ev.target = nr.remote_addr + ":" + std::to_string(nr.remote_port);
                     ev.net_endpoint.valid = true;
@@ -458,6 +479,10 @@ void WindowsSensorSuite::collect_network(SensorSnapshot& snap) {
                         ev.hard_rule_match = true;
                         ev.hard_rule_id = "NET_POLICY_BLOCKED_ENDPOINT";
                         ev.severity_hint = 1.0;
+                    } else if (ev.signed_trusted && !ev.revoked &&
+                               (nr.remote_port == 443 || nr.remote_port == 80 || nr.remote_port == 53)) {
+                        ev.severity_hint = std::min(ph.score, 0.03);
+                        ev.is_discrete_impulse = false;
                     } else {
                         ev.severity_hint = ph.score;
                     }
@@ -512,6 +537,13 @@ void WindowsSensorSuite::collect_network(SensorSnapshot& snap) {
                         ev.image_path = mit->second->path;
                         ev.creation_time_ft = mit->second->creation_time_ft;
                         ev.session_id = mit->second->session_id;
+                        ev.trust_status = mit->second->trust_status;
+                        ev.signed_trusted = mit->second->signed_trusted;
+                        ev.is_signed = mit->second->is_signed;
+                        ev.signature_valid = mit->second->signature_valid;
+                        ev.trusted_publisher = mit->second->trusted_publisher;
+                        ev.authorized_by_policy = mit->second->authorized_by_policy;
+                        ev.revoked = mit->second->revoked;
                     }
                     ev.target = nr.remote_addr + ":" + std::to_string(nr.remote_port);
                     ev.net_endpoint.valid = true;
@@ -523,6 +555,10 @@ void WindowsSensorSuite::collect_network(SensorSnapshot& snap) {
                         ev.hard_rule_match = true;
                         ev.hard_rule_id = "NET_POLICY_BLOCKED_ENDPOINT";
                         ev.severity_hint = 1.0;
+                    } else if (ev.signed_trusted && !ev.revoked &&
+                               (nr.remote_port == 443 || nr.remote_port == 80 || nr.remote_port == 53)) {
+                        ev.severity_hint = std::min(ph.score, 0.03);
+                        ev.is_discrete_impulse = false;
                     } else {
                         ev.severity_hint = ph.score;
                     }
