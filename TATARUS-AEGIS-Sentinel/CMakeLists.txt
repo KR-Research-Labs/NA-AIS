@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TatarusAegisSentinel VERSION 1.5.0 LANGUAGES C CXX)
+project(TatarusAegisSentinel VERSION 1.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,26 +34,16 @@ if(MSVC)
 endif()
 
 # ==============================================================================
-# 2. TATARUS-Research Real Core (GPLv3, read-only: NERVUS + SNN + TACMR)
+# 2. TATARUS-Research FULL Official SDK v4.0.0 (GPLv3, read-only)
+#    Includes: tatarus_neurobiology, tatarus_organism (NERVUS + Organism),
+#              tatarus_sdk (RobotMind + IMAGINATIO + Cartography),
+#              tatarus_cortex (CortexOrchestrator + Phase 11-15 + TACMR)
 # ==============================================================================
-add_library(sentinel_tatarus_core STATIC
-    "${TATARUS_DIR}/modules/tatarus_nervus/nervus.cpp"
-    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_neural_network.cpp"
-    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_tissue.cpp"
-    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_physiology.cpp"
-    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_prospection.cpp"
-    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_cognition.cpp"
-    "${TATARUS_DIR}/modules/tatarus_neurobiology/tatarus_identity.cpp"
-    "${TATARUS_DIR}/modules/tatarus_cortex/contextual_memory.cpp"
-)
-target_include_directories(sentinel_tatarus_core PUBLIC
-    "${TATARUS_DIR}/include"
-    "${TATARUS_DIR}/modules/tatarus_neurobiology"
-)
-if(MSVC)
-    target_compile_options(sentinel_tatarus_core PRIVATE /W3 /EHsc /bigobj)
-    target_compile_definitions(sentinel_tatarus_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
-endif()
+set(TATARUS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TATARUS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(TATARUS_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(TATARUS_BUILD_CORTEX ON CACHE BOOL "" FORCE)
+add_subdirectory("${TATARUS_DIR}" "${CMAKE_BINARY_DIR}/tatarus_sdk_build" EXCLUDE_FROM_ALL)
 
 # ==============================================================================
 # 3. Sentinel Core Library (STRICT: Warnings as Errors /W4 /WX)
@@ -72,6 +62,7 @@ add_library(sentinel_core STATIC
     sensors/sysmon_bridge.cpp
     immune/tatarus_immune_core.cpp
     immune/dream_consolidator.cpp
+    immune/tatarus_sdk_adapter.cpp
     policy/deterministic_policy_gate.cpp
     enforcement/enforcement_engine.cpp
     forensics/evidence_vault.cpp
@@ -83,7 +74,8 @@ target_include_directories(sentinel_core PUBLIC
 )
 target_link_libraries(sentinel_core PUBLIC
     sentinel_ai_shield_core
-    sentinel_tatarus_core
+    tatarus_sdk
+    tatarus_cortex
     bcrypt
     ncrypt
     crypt32
@@ -180,6 +172,12 @@ add_executable(roh_isolation_i01_i03 benchmarks/roh_isolation_i01_i03.cpp)
 target_link_libraries(roh_isolation_i01_i03 PRIVATE sentinel_core)
 if(MSVC)
     target_compile_options(roh_isolation_i01_i03 PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(tatarus_sdk_integration_test tests/tatarus_sdk_integration_test.cpp)
+target_link_libraries(tatarus_sdk_integration_test PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(tatarus_sdk_integration_test PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
 endif()
 
 add_executable(sentinel_testlab testlab/sent_a03_testlab.cpp)

@@ -7,7 +7,7 @@
 #include "../correlation/correlation_engine.hpp"
 #include "../enforcement/enforcement_engine.hpp"
 #include "../forensics/evidence_vault.hpp"
-#include "../immune/dream_consolidator.hpp"
+#include "../immune/tatarus_sdk_adapter.hpp"
 #include "../sensors/etw_sensor.hpp"
 #include "../sensors/sysmon_bridge.hpp"
 #include "../sensors/windows_sensors.hpp"
@@ -58,7 +58,7 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
                             const sentinel::sensors::EtwProcessSensor& etw,
                             const sentinel::sensors::SysmonEventReader& sysmon,
                             const sentinel::sensors::SensorFusionEngine& fusion,
-                            const sentinel::immune::DreamCycleStats& dream_stats,
+                            const sentinel::immune::TatarusSdkStatus& sdk_status,
                             bool collector_online) {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(4);
@@ -88,19 +88,43 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
     oss << "  \"sensor_fusion\": {\"polling_events\":" << fusion.polling_count()
         << ",\"sysmon_events\":" << fusion.sysmon_count()
         << ",\"fusion_dropped\":" << fusion.dropped_count() << "},\n";
-    oss << "  \"dream_shadow\": {\"shadow_only\":" << (dream_stats.shadow_mode ? "true" : "false")
-        << ",\"native_substrate_active\":" << (dream_stats.native_substrate_active ? "true" : "false")
-        << ",\"cycles_run\":" << dream_stats.cycles_run
-        << ",\"episodes_analyzed\":" << dream_stats.episodes_analyzed
-        << ",\"native_episodes_consolidated\":" << dream_stats.native_episodes_consolidated
-        << ",\"native_total_spikes\":" << dream_stats.native_total_spikes
-        << ",\"native_sleep_stage\":\"" << sentinel::json_escape(dream_stats.native_sleep_stage)
-        << "\",\"last_cycle_ms\":" << dream_stats.last_cycle_ms
-        << ",\"candidates_validated_benign\":" << dream_stats.candidates_validated_benign
-        << ",\"candidates_avoidance\":" << dream_stats.candidates_avoidance
-        << ",\"candidates_revoked\":" << dream_stats.candidates_revoked
-        << ",\"poison_attempts_rejected\":" << dream_stats.poison_attempts_rejected
-        << ",\"episodes_dropped\":" << dream_stats.episodes_dropped << "},\n";
+    std::uint32_t sensors_active = 0;
+    std::uint32_t sensors_degraded = 0;
+    std::uint32_t sensors_unavailable = 0;
+    for (const auto& s : snap.statuses) {
+        if (s.health == sentinel::SensorHealth::Active) ++sensors_active;
+        else if (s.health == sentinel::SensorHealth::Degraded) ++sensors_degraded;
+        else if (s.health == sentinel::SensorHealth::Unavailable || s.health == sentinel::SensorHealth::Error) ++sensors_unavailable;
+    }
+    oss << "  \"sensor_health_summary\": {\"active\":" << sensors_active
+        << ",\"degraded\":" << sensors_degraded
+        << ",\"unavailable\":" << sensors_unavailable
+        << ",\"all_ok\":" << (sensors_unavailable == 0 && sensors_degraded == 0 ? "true" : "false") << "},\n";
+    oss << "  \"tatarus_sdk\": {\"initialized\":" << (sdk_status.initialized ? "true" : "false")
+        << ",\"shadow_only\":" << (sdk_status.shadow_only ? "true" : "false")
+        << ",\"sdk_version\":\"4.0.0\""
+        << ",\"observations\":" << sdk_status.observations
+        << ",\"predictions\":" << sdk_status.predictions
+        << ",\"actions_recorded\":" << sdk_status.actions_recorded
+        << ",\"confirmed_violations\":" << sdk_status.confirmed_violations
+        << ",\"validated_benign\":" << sdk_status.validated_benign
+        << ",\"episodes_closed\":" << sdk_status.episodes_closed
+        << ",\"rest_ticks\":" << sdk_status.rest_ticks
+        << ",\"sleep_cycles\":" << sdk_status.sleep_cycles
+        << ",\"mind_step\":" << sdk_status.mind_step
+        << ",\"active_assembly\":" << sdk_status.active_assembly
+        << ",\"active_synapses\":" << sdk_status.active_synapses
+        << ",\"total_spikes\":" << sdk_status.total_spikes
+        << ",\"executive_goals\":" << sdk_status.executive_goals
+        << ",\"working_memory_items\":" << sdk_status.working_memory_items
+        << ",\"sleep_pressure\":" << sdk_status.sleep_pressure
+        << ",\"sleep_stage\":\"" << sentinel::json_escape(sdk_status.sleep_stage)
+        << "\",\"cortex_status\":\"" << sentinel::json_escape(sdk_status.cortex_status)
+        << "\",\"tacmr_status\":\"" << sentinel::json_escape(sdk_status.tacmr_status)
+        << "\",\"last_prediction_confidence\":" << sdk_status.last_prediction_confidence
+        << ",\"last_prediction_familiarity\":" << sdk_status.last_prediction_familiarity
+        << ",\"snapshots_saved\":" << sdk_status.snapshots_saved
+        << ",\"snapshots_loaded\":" << sdk_status.snapshots_loaded << "},\n";
     oss << "  \"key_protection\": \"KEY_MANAGER_DPAPI_VERSIONED\",\n";
     oss << "  \"key_generation\": " << vault.key_generation() << ",\n";
     oss << "  \"vault_resume_status\": \"" << vault_resume_status << "\",\n";
@@ -498,10 +522,15 @@ int main(int argc, char* argv[]) {
 
         sentinel::correlation::SentinelCorrelationEngine engine(prefer_gpu, mode);
         sentinel::enforcement::EnforcementEngine enforcer(q_dir, key_mgr.active_key());
-        // Isolated Shadow-Mode DreamConsolidator (never mutates live policy, enforcement, or vault!)
-        sentinel::tacmr::TacmrImmuneMemory shadow_tacmr;
-        sentinel::immune::DreamConsolidator shadow_dream(3, 20261224ULL, true);
-        sentinel::immune::DreamCycleStats dream_stats = shadow_dream.stats();
+        // Full official TATARUS-Research SDK v4.0.0 Shadow Adapter
+        // (RobotMind + CortexOrchestrator Phase 11-15 + TACMR; never mutates live Protect enforcement)
+        sentinel::immune::TatarusSdkAdapter tatarus_sdk(20261224ULL);
+        const auto sdk_state_dir = runtime_dir / "tatarus_sdk_state";
+        if (std::filesystem::exists(sdk_state_dir / "robot_mind")) {
+            const bool loaded = tatarus_sdk.load_state(sdk_state_dir);
+            std::cout << "[TATARUS-SDK] Snapshot reload: " << (loaded ? "OK" : "SKIPPED") << "\n";
+        }
+        sentinel::immune::TatarusSdkStatus sdk_status = tatarus_sdk.status();
         const bool q_manifest_ok = enforcer.load_quarantine_manifest();
         if (!q_manifest_ok) {
             std::cerr << "[INTEGRITY_ALARM] Quarantine manifest/WAL integrity check FAILED; recovery entries retained!\n";
@@ -543,6 +572,8 @@ int main(int argc, char* argv[]) {
             bool collector_online = false;
             sentinel::SensoryEvent ev;
             bool processed_any = false;
+            std::size_t sdk_obs_this_tick = 0;
+            constexpr std::size_t kMaxSdkObsPerTick = 4; // Keep live Protect loop deterministic & low-latency
             while (bus.pop(ev, 0)) {
                 processed_any = true;
                 const bool is_crit = sentinel::sensors::WindowsSensorSuite::is_critical_windows_process(ev.process_name);
@@ -578,18 +609,18 @@ int main(int argc, char* argv[]) {
                 recent.push_back(assessment);
                 if (recent.size() > 32) recent.erase(recent.begin());
 
-                // Feed read-only completed episode copy to Shadow-Mode DreamConsolidator
-                sentinel::immune::CompletedEpisode dep;
-                dep.context_key = std::string(sentinel::to_string(ev.sensor)) + ":" + ev.process_name;
-                dep.sensor_name = sentinel::to_string(ev.sensor);
-                dep.event_count = 1;
-                dep.max_risk = assessment.combined_risk_score;
-                dep.mean_risk = assessment.combined_risk_score;
-                dep.signed_trusted = ev.signed_trusted && !ev.revoked;
-                dep.revoked = ev.revoked;
-                dep.confirmed_violations = (assessment.kind == sentinel::EvidenceKind::ConfirmedRuleViolation) ? 1u : 0u;
-                dep.end_step = tick;
-                shadow_dream.enqueue_episode(dep);
+                // Feed Windows SensoryEvent through the official TATARUS SDK v4.0.0 Domain Adapter
+                // Bounded per-tick budget prevents initial sensor bursts from stalling live protection!
+                if (sdk_obs_this_tick < kMaxSdkObsPerTick || assessment.kind == sentinel::EvidenceKind::ConfirmedRuleViolation) {
+                    (void)tatarus_sdk.observe_event(ev, assessment.combined_risk_score);
+                    ++sdk_obs_this_tick;
+                }
+                // Strictly validated outcomes ONLY (never Sentinel's own AI hypotheses!)
+                if (assessment.kind == sentinel::EvidenceKind::ConfirmedRuleViolation) {
+                    tatarus_sdk.record_validated_outcome(ev, true, assessment.hard_rule_id.empty() ? "CONFIRMED_RULE_VIOLATION" : assessment.hard_rule_id);
+                } else if (ev.authorized_by_policy && !ev.revoked) {
+                    tatarus_sdk.record_validated_outcome(ev, false, "AUTHORIZED_POLICY_CONTEXT");
+                }
 
                 std::ostringstream payload;
                 payload << "sensor=" << sentinel::to_string(ev.sensor)
@@ -648,13 +679,14 @@ int main(int argc, char* argv[]) {
             }
 
             if (tick == 1 || (tick % 40 == 0)) {
-                dream_stats = shadow_dream.run_consolidation_cycle(shadow_tacmr, tick);
+                tatarus_sdk.run_idle_cycle(8);
             }
+            sdk_status = tatarus_sdk.status();
 
             const std::string json = build_live_json(
                 snap, engine, enforcer, vault, bus, recent, tick, current_working_set_kb(),
                 interval_ms, resume_status, vault_write_errors, checkpoint_errors,
-                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, dream_stats, collector_online);
+                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, sdk_status, collector_online);
             const auto tmp_path = runtime_dir / "live_state.json.tmp";
             {
                 std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
@@ -678,6 +710,7 @@ int main(int argc, char* argv[]) {
         sysmon_reader.stop();
         etw.stop();
         bus.shutdown();
+        const bool sdk_saved = tatarus_sdk.save_state(sdk_state_dir);
         const bool tacmr_saved = engine.tacmr().save_authenticated(tacmr_snap_path, key_mgr.active_key());
         bool final_cp_ok = false;
         const auto cp = vault.create_and_save_checkpoint(&final_cp_ok);
@@ -695,6 +728,7 @@ int main(int argc, char* argv[]) {
                   << " | CheckpointErrors=" << checkpoint_errors
                   << " | KeyGen=" << cp.key_generation
                   << " | TACMR_Saved=" << (tacmr_saved ? "true" : "false")
+                  << " | SDK_Saved=" << (sdk_saved ? "true" : "false")
                   << " | RAM_KB=" << current_working_set_kb() << std::endl;
         return (vault_write_errors == 0 && checkpoint_errors == 0) ? 0 : 6;
     };

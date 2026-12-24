@@ -11,7 +11,7 @@ if (-not $isAdmin) {
     throw "Bitte in einer als Administrator gestarteten PowerShell (pwsh) ausfuehren."
 }
 
-$msiPath   = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\TATARUS-AEGIS-Sentinel-1.4.0-x64.msi'
+$msiPath   = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi'
 $sysmonExe = 'H:\AI_Secure\Sysmon\sysmon64.exe'
 $sysmonCfg = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\installer\sysmon_sentinel_config.xml'
 $dataDir   = 'C:\ProgramData\TATARUS AEGIS Sentinel'
@@ -30,7 +30,7 @@ if ($InstallSysmon -and (Test-Path $sysmonExe)) {
     }
 }
 
-Write-Host "[2/3] Installiere TATARUS AEGIS Sentinel 1.4.0 MSI (Mode=$Mode)..."
+Write-Host "[2/3] Installiere TATARUS AEGIS Sentinel 1.6.0 MSI (Mode=$Mode)..."
 $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msiPath`"", "SENTINEL_MODE=$Mode", '/qn', '/L*v', "`"$logPath`"") -Wait -PassThru
 if ($proc.ExitCode -ne 0) {
     throw "MSI-Installation fehlgeschlagen (exit=$($proc.ExitCode)). Siehe $logPath"
