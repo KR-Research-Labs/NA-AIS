@@ -71,6 +71,7 @@ add_library(sentinel_core STATIC
     sensors/etw_sensor.cpp
     sensors/sysmon_bridge.cpp
     immune/tatarus_immune_core.cpp
+    immune/dream_consolidator.cpp
     policy/deterministic_policy_gate.cpp
     enforcement/enforcement_engine.cpp
     forensics/evidence_vault.cpp
@@ -137,6 +138,12 @@ add_executable(sentinel_benchmark benchmarks/sentinel_benchmark.cpp)
 target_link_libraries(sentinel_benchmark PRIVATE sentinel_core)
 if(MSVC)
     target_compile_options(sentinel_benchmark PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(roh_dream_benchmark benchmarks/roh_dream_benchmark.cpp)
+target_link_libraries(roh_dream_benchmark PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(roh_dream_benchmark PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
 endif()
 
 add_executable(sentinel_testlab testlab/sent_a03_testlab.cpp)

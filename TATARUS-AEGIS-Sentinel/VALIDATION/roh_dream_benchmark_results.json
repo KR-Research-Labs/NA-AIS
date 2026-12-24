@@ -1,0 +1,10 @@
+{
+  "hypothesis": "ROH - Dream-Mediated Immune Regulation",
+  "vault_replay": {"path": "vault_v2.jsonl", "records": 32640, "s3_before_dream": 19312, "s3_after_dream": 19312, "validated_contexts": 0},
+  "groups": [
+    {"name":"A_ClassicRulesOnly","fpr_pct":0.0000,"benign_false_alarms":0,"benign_total":320,"rule_dr_pct":100.0000,"injection_dr_pct":0.0000,"s3_s4_ticks":0,"dream_benign_validated":0,"dream_poison_rejected":0},
+    {"name":"B_TATARUS_NoMemory","fpr_pct":98.1250,"benign_false_alarms":314,"benign_total":320,"rule_dr_pct":100.0000,"injection_dr_pct":100.0000,"s3_s4_ticks":353,"dream_benign_validated":0,"dream_poison_rejected":0},
+    {"name":"C_TATARUS_TACMR","fpr_pct":97.1875,"benign_false_alarms":311,"benign_total":320,"rule_dr_pct":100.0000,"injection_dr_pct":100.0000,"s3_s4_ticks":350,"dream_benign_validated":0,"dream_poison_rejected":0},
+    {"name":"D_TATARUS_TACMR_Dream","fpr_pct":0.0000,"benign_false_alarms":0,"benign_total":320,"rule_dr_pct":100.0000,"injection_dr_pct":100.0000,"s3_s4_ticks":39,"dream_benign_validated":2,"dream_poison_rejected":1}
+  ]
+}
