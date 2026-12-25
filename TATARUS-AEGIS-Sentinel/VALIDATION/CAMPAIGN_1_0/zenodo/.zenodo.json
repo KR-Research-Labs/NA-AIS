@@ -1,5 +1,5 @@
 {
-  "title": "NA-AIS v1.6.2: Neurobiologically Inspired Adaptive Artificial Immune System for Windows — Validation Campaign 1.0 Dataset & Reproducibility Package",
+  "title": "NA-AIS v1.7.0: Neurobiologically Inspired Adaptive Artificial Immune System for Windows — Validation Campaign 1.0 Dataset & Reproducibility Package",
   "upload_type": "dataset",
   "description": "Reproducible validation protocol, ablation outputs, watchdog crash-resilience logs, and metric collection scripts for NA-AIS v1.6.0 (formerly TATARUS AEGIS Sentinel), developed at KR Research Labs.",
   "creators": [
@@ -8,7 +8,7 @@
       "affiliation": "KR Research Labs"
     }
   ],
-  "version": "1.6.2",
+  "version": "1.7.0",
   "language": "eng",
   "license": "GPL-3.0-only",
   "keywords": [

@@ -8,9 +8,11 @@
 #include "../enforcement/enforcement_engine.hpp"
 #include "../forensics/evidence_vault.hpp"
 #include "../immune/tatarus_sdk_adapter.hpp"
+#include "../policy/ui_allowlist.hpp"
 #include "../sensors/etw_sensor.hpp"
 #include "../sensors/sysmon_bridge.hpp"
 #include "../sensors/windows_sensors.hpp"
+#include "control_pipe.hpp"
 #include "scm_service.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -224,6 +226,8 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
             << "\",\"action_state\":\"" << sentinel::to_string(a.action_state)
             << "\",\"outcome\":\"" << sentinel::to_string(a.enforcement_outcome)
             << "\",\"process\":\"" << sentinel::json_escape(a.primary_process)
+            << "\",\"path\":\"" << sentinel::json_escape(a.primary_path)
+            << "\",\"sha256\":\"" << sentinel::json_escape(a.primary_sha256)
             << "\",\"sensors\":[";
         for (std::size_t si = 0; si < a.involved_sensors.size(); ++si) {
             if (si) oss << ",";
@@ -647,6 +651,115 @@ int main(int argc, char* argv[]) {
         std::uint64_t checkpoint_errors = 0;
         std::uint64_t last_collector_ok_ms = 0;
 
+        // Persistent SHA-256 + path bound UI allowlist (HMAC-authenticated with active key)
+        const auto allowlist_path = runtime_dir.parent_path() / "config" / "ui_allowlist.json";
+        sentinel::policy::UiAllowlist ui_allowlist(allowlist_path, key_mgr.active_key());
+        std::string allow_err;
+        const auto allow_stat = ui_allowlist.load(&allow_err);
+        if (allow_stat == sentinel::policy::AllowlistLoadStatus::InvalidOrTampered) {
+            std::cerr << "[INTEGRITY_ALARM] ui_allowlist.json invalid/tampered (" << allow_err
+                      << "); starting empty (fail-closed)!\n";
+        } else {
+            std::cout << "[ALLOWLIST] entries=" << ui_allowlist.size()
+                      << " from " << allowlist_path.string() << "\n";
+        }
+
+        // Admin-only Named Pipe control server for UI actions (Allow / Quarantine / Remove / Resume)
+        sentinel::ipc::ControlPipeServer control_pipe([&](const sentinel::ipc::ControlRequest& req) -> sentinel::ipc::ControlResponse {
+            sentinel::ipc::ControlResponse resp;
+            const auto now_ms = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count());
+            auto audit_ui = [&](const char* act, const std::string& detail) {
+                std::ostringstream ap;
+                ap << "ui_action=" << act
+                   << ";pid=" << req.pid
+                   << ";ct=" << req.creation_time_ft
+                   << ";proc=" << req.process_name
+                   << ";sha256=" << req.sha256_hex
+                   << ";path=" << req.path
+                   << ";detail=" << detail;
+                (void)vault.append(now_ms, "UI_CONTROL_ACTION", ap.str(), now_ms);
+            };
+
+            if (req.action == sentinel::ipc::ControlAction::Allow) {
+                std::string aerr;
+                if (!ui_allowlist.add_entry(req.sha256_hex, req.path, req.process_name,
+                                            "User approved via NA-AIS UI", now_ms, &aerr)) {
+                    resp.ok = false;
+                    resp.detail = "Allowlist save failed: " + aerr;
+                    audit_ui("ALLOW_FAILED", resp.detail);
+                    return resp;
+                }
+                std::string extra;
+                if (req.pid != 0 && enforcer.is_suspended(req.pid)) {
+                    const auto rr = enforcer.resume_process(req.pid);
+                    extra = " (resume=" + rr.detail + ")";
+                }
+                resp.ok = true;
+                resp.detail = "Dauerhaft freigegeben (SHA-256 + Pfad)" + extra;
+                audit_ui("ALLOW", resp.detail);
+                return resp;
+            }
+
+            if (req.action == sentinel::ipc::ControlAction::Resume) {
+                const auto rr = enforcer.resume_process(req.pid);
+                resp.ok = (rr.outcome == sentinel::EnforcementOutcome::Succeeded);
+                resp.detail = rr.detail;
+                audit_ui(resp.ok ? "RESUME" : "RESUME_FAILED", resp.detail);
+                return resp;
+            }
+
+            if (req.action == sentinel::ipc::ControlAction::Quarantine) {
+                if (req.pid != 0) {
+                    sentinel::ProcessIdentity id;
+                    id.pid = req.pid;
+                    id.creation_time_ft = req.creation_time_ft;
+                    if (req.creation_time_ft != 0) {
+                        (void)enforcer.suspend_process(id, req.process_name);
+                    }
+                }
+                const auto qr = enforcer.quarantine_file(req.path, "UI_MANUAL_QUARANTINE", 0);
+                resp.ok = (qr.outcome == sentinel::EnforcementOutcome::Succeeded);
+                resp.detail = qr.detail.empty() ? "Quarantine action completed" : qr.detail;
+                audit_ui(resp.ok ? "QUARANTINE" : "QUARANTINE_FAILED", resp.detail);
+                return resp;
+            }
+
+            if (req.action == sentinel::ipc::ControlAction::Remove) {
+                if (req.pid != 0) {
+                    sentinel::ProcessIdentity live_id;
+                    if (sentinel::enforcement::EnforcementEngine::query_live_process_identity(req.pid, live_id) &&
+                        (req.creation_time_ft == 0 || live_id.creation_time_ft == req.creation_time_ft)) {
+                        HANDLE hProc = OpenProcess(PROCESS_TERMINATE, FALSE, req.pid);
+                        if (hProc) {
+                            TerminateProcess(hProc, 1);
+                            CloseHandle(hProc);
+                        }
+                    }
+                }
+                std::error_code rm_ec;
+                const bool removed = std::filesystem::remove(req.path, rm_ec);
+                if (removed) {
+                    resp.ok = true;
+                    resp.detail = "Datei entfernt";
+                } else if (!rm_ec && !std::filesystem::exists(req.path, rm_ec)) {
+                    resp.ok = true;
+                    resp.detail = "Datei war bereits nicht mehr vorhanden";
+                } else {
+                    resp.ok = false;
+                    resp.detail = "Entfernen fehlgeschlagen: " + rm_ec.message();
+                }
+                audit_ui(resp.ok ? "REMOVE" : "REMOVE_FAILED", resp.detail);
+                return resp;
+            }
+
+            resp.ok = false;
+            resp.detail = "Unsupported action";
+            return resp;
+        });
+        control_pipe.start();
+
         while (active_flag.load() && g_running.load()) {
             if (std::filesystem::exists(stop_file)) {
                 std::filesystem::remove(stop_file);
@@ -706,6 +819,18 @@ int main(int argc, char* argv[]) {
                 assessment.action_state = enf_res.action_state;
                 assessment.enforcement_outcome = enf_res.outcome;
                 assessment.enforcement_detail = enf_res.detail;
+                assessment.primary_path = ev.image_path;
+                assessment.primary_sha256 = ev.sha256_hex;
+
+                if (!ev.sha256_hex.empty() && !ev.image_path.empty() &&
+                    ui_allowlist.is_allowed(ev.sha256_hex, ev.image_path)) {
+                    assessment.immune_state = sentinel::ImmuneState::S1_Orientation;
+                    assessment.process_immune_state = sentinel::ImmuneState::S1_Orientation;
+                    assessment.recommended_action = sentinel::PolicyAction::Allow;
+                    assessment.authorized_action = sentinel::PolicyAction::Allow;
+                    assessment.executed_action = sentinel::PolicyAction::Allow;
+                    assessment.enforcement_detail = "Approved by persistent UI allowlist (SHA-256 + path)";
+                }
 
                 recent.push_back(assessment);
                 if (recent.size() > 32) recent.erase(recent.begin());
@@ -876,6 +1001,7 @@ int main(int argc, char* argv[]) {
             std::this_thread::sleep_for(std::chrono::milliseconds(interval_ms));
         }
 
+        control_pipe.stop();
         sysmon_reader.stop();
         etw.stop();
         bus.shutdown();

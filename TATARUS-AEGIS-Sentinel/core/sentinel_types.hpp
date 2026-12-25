@@ -279,6 +279,8 @@ struct CorrelationAssessment final {
     std::uint32_t primary_pid = 0;
     std::uint64_t primary_creation_time_ft = 0;
     std::string primary_process;
+    std::string primary_path;
+    std::string primary_sha256;
 };
 
 [[nodiscard]] inline const char* to_string(OperatingMode m) noexcept {

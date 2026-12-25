@@ -6,7 +6,7 @@ authors:
   - family-names: "Krümmel"
     given-names: "Ralf"
     affiliation: "KR Research Labs"
-version: "1.6.2"
+version: "1.7.0"
 date-released: "2026-12-25"
 license: "GPL-3.0-only"
 repository-code: "https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel"

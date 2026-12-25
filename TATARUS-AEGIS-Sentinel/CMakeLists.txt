@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NaAis VERSION 1.6.3 LANGUAGES C CXX)
+project(NaAis VERSION 1.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -64,6 +64,7 @@ add_library(sentinel_core STATIC
     immune/dream_consolidator.cpp
     immune/tatarus_sdk_adapter.cpp
     policy/deterministic_policy_gate.cpp
+    policy/ui_allowlist.cpp
     enforcement/enforcement_engine.cpp
     forensics/evidence_vault.cpp
     correlation/correlation_engine.cpp
@@ -95,7 +96,7 @@ endif()
 # ==============================================================================
 # 4. Executables
 # ==============================================================================
-add_executable(na_ais_service service/main.cpp service/scm_service.cpp)
+add_executable(na_ais_service service/main.cpp service/scm_service.cpp service/control_pipe.cpp)
 target_link_libraries(na_ais_service PRIVATE sentinel_core)
 if(MSVC)
     target_compile_options(na_ais_service PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
@@ -126,7 +127,7 @@ if(MSVC)
     target_compile_options(na_ais_gui PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
 endif()
 
-add_executable(na_ais_tests tests/sentinel_tests.cpp)
+add_executable(na_ais_tests tests/sentinel_tests.cpp service/control_pipe.cpp)
 target_link_libraries(na_ais_tests PRIVATE sentinel_core)
 if(MSVC)
     target_compile_options(na_ais_tests PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)

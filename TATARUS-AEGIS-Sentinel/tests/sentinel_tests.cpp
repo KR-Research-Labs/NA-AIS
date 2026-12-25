@@ -9,6 +9,8 @@
 #include "../correlation/correlation_engine.hpp"
 #include "../enforcement/enforcement_engine.hpp"
 #include "../forensics/evidence_vault.hpp"
+#include "../policy/ui_allowlist.hpp"
+#include "../service/control_pipe.hpp"
 #include "../sensors/etw_sensor.hpp"
 #include "../sensors/sysmon_bridge.hpp"
 #include "../sensors/windows_sensors.hpp"
@@ -747,6 +749,55 @@ int main() {
                            sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p8, true) &&
                            p8.policy_version == 3 && p8.key_id == kid2 && p8.blocked_ports.size() == 2;
         check(v8_ok, "ECDSA-08", "Controlled key rotation accepts policy v3 signed with newly trusted key");
+    }
+
+    // ALLOW-01..03 & IPC-01..02: Persistent UI allowlist & Admin Control Pipe hardening
+    {
+        const std::filesystem::path al_dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\allowlist";
+        std::filesystem::create_directories(al_dir);
+        const auto al_path = al_dir / "ui_allowlist.json";
+        const std::vector<std::uint8_t> al_key(32, 0x42);
+        const std::string valid_sha = "e1edc765da33fe577f70b8cb15f4783a88e5a9bc780328fe56209a5ce490ed63";
+        const std::string other_sha = "0000000000000000000000000000000000000000000000000000000000000001";
+        const std::string sample_path = "C:\\Program Files\\Vendor\\App.exe";
+
+        sentinel::policy::UiAllowlist writer(al_path, al_key);
+        std::string aerr;
+        const bool added = writer.add_entry(valid_sha, sample_path, "App.exe", "User approved", 1798198000000ULL, &aerr);
+        sentinel::policy::UiAllowlist reader(al_path, al_key);
+        const auto st = reader.load(&aerr);
+        check(added && st == sentinel::policy::AllowlistLoadStatus::LoadedAuthenticated &&
+                  reader.is_allowed(valid_sha, "c:/program files/vendor/app.exe"),
+              "ALLOW-01", "Persistent UI allowlist saves/loads with HMAC authentication and path normalization");
+
+        check(!reader.is_allowed(other_sha, sample_path) &&
+                  !reader.is_allowed(valid_sha, "C:\\Temp\\App.exe") &&
+                  !reader.add_entry("short", sample_path, "App.exe", "bad", 1, &aerr),
+              "ALLOW-02", "Allowlist enforces strict SHA-256 + path binding (rejects mismatched hash/path/short hash)");
+
+        // Tamper JSON without updating .hmac
+        { std::ofstream out(al_path, std::ios::binary | std::ios::app); out << " "; }
+        sentinel::policy::UiAllowlist tampered_reader(al_path, al_key);
+        const auto st_tamp = tampered_reader.load(&aerr);
+        check(st_tamp == sentinel::policy::AllowlistLoadStatus::InvalidOrTampered && tampered_reader.size() == 0,
+              "ALLOW-03", "Tampered ui_allowlist.json fails closed under HMAC verification");
+
+        // IPC parsing & hard safety gates
+        sentinel::ipc::ControlRequest req;
+        std::string perr;
+        const bool ok_allow = sentinel::ipc::parse_control_request(
+            "ALLOW|11640|134426703975891579|" + valid_sha + "|App.exe|" + sample_path, req, &perr);
+        const bool rej_crit = !sentinel::ipc::parse_control_request(
+            "REMOVE|4|0|" + valid_sha + "|lsass.exe|C:\\Windows\\System32\\lsass.exe", req, &perr);
+        const bool rej_trav = !sentinel::ipc::parse_control_request(
+            "QUARANTINE|99|0|" + valid_sha + "|bad.exe|C:\\Temp\\..\\Windows\\bad.exe", req, &perr);
+        const bool rej_bad_sha = !sentinel::ipc::parse_control_request(
+            "ALLOW|99|0|not_a_hash|bad.exe|C:\\Temp\\bad.exe", req, &perr);
+        check(ok_allow && rej_crit && rej_trav && rej_bad_sha,
+              "IPC-01", "ControlPipe parser enforces 64-hex SHA-256, rejects traversal, and blocks critical process removal");
+
+        const bool acl_ok = (std::wstring(sentinel::ipc::kControlPipeSddl) == L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+        check(acl_ok, "IPC-02", "ControlPipe SDDL restricts access strictly to SYSTEM (SY) and Administrators (BA)");
     }
 
     // Clean up test_tmp

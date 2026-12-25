@@ -26,9 +26,17 @@ constexpr UINT kTrayMsg = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
 constexpr int kBtnLangId = 101;
 constexpr int kBtnRefreshId = 102;
+constexpr int kBtnFindingsId = 103;
 constexpr int kMenuOpenId = 201;
 constexpr int kMenuRefreshId = 202;
+constexpr int kMenuFindingsId = 204;
 constexpr int kMenuExitId = 203;
+constexpr int kListFindingsId = 301;
+constexpr int kBtnAllowId = 302;
+constexpr int kBtnQuarantineId = 303;
+constexpr int kBtnRemoveId = 304;
+constexpr int kBtnCloseFindingsId = 305;
+constexpr int kLblFindingStatusId = 306;
 
 bool g_german = true;
 bool g_really_exit = false;
@@ -75,7 +83,7 @@ struct LiveView final {
     struct SensorLine { std::string name, health, events, note; };
     struct AlertCandidate {
         std::uint64_t id = 0;
-        std::string kind, state, proc_state, process, pid, authorized, risk, tatarus, proc_load, mycelia, summary;
+        std::string kind, state, proc_state, process, pid, creation_time_ft, path, sha256, authorized, risk, tatarus, proc_load, mycelia, summary;
     };
     std::vector<SensorLine> sensors;
     std::vector<std::string> recent_summaries;
@@ -83,6 +91,8 @@ struct LiveView final {
 };
 
 LiveView g_view;
+HWND g_findings_hwnd = nullptr;
+std::vector<LiveView::AlertCandidate> g_dialog_items;
 bool g_alerts_initialized = false;
 std::uint64_t g_last_alerted_id = 0;
 bool g_integrity_alerted = false;
@@ -101,7 +111,7 @@ void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD 
 
 void update_tray_tooltip() {
     if (!g_hwnd) return;
-    std::wstring tip = L"NA-AIS v1.6.3 | " +
+    std::wstring tip = L"NA-AIS v1.7.0 | " +
                        (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
                                         std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
                                       : L"Dienst wird gesucht...");
@@ -118,7 +128,7 @@ void add_tray_icon(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = kTrayMsg;
     g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
-    wcscpy_s(g_nid.szTip, L"NA-AIS v1.6.3 — Neurobiologically Inspired Adaptive Artificial Immune System");
+    wcscpy_s(g_nid.szTip, L"NA-AIS v1.7.0 — Neurobiologically Inspired Adaptive Artificial Immune System");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -299,6 +309,9 @@ void load_live_state() {
             const std::string pstate = find_val(obj, "proc_state", true);
             const std::string proc = find_val(obj, "process", true);
             const std::string pid = find_val(obj, "pid", false);
+            const std::string ct_ft = find_val(obj, "creation_time_ft", false);
+            const std::string fpath = find_val(obj, "path", true);
+            const std::string fsha = find_val(obj, "sha256", true);
             const std::string auth = find_val(obj, "authorized", true);
             const std::string risk = find_val(obj, "risk", false);
             const std::string tatarus = find_val(obj, "tatarus", false);
@@ -316,7 +329,7 @@ void load_live_state() {
                 " | tatarus=" + tat_s +
                 " | proc=" + pl_s +
                 " | mycelia=" + myc_s);
-            next.alerts.push_back({ aid, kind, state, pstate, proc, pid, auth, risk, tatarus, pload, mycelia, sum });
+            next.alerts.push_back({ aid, kind, state, pstate, proc, pid, ct_ft, fpath, fsha, auth, risk, tatarus, pload, mycelia, sum });
             cur = line_end + 1;
         }
     }
@@ -424,7 +437,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, f_head);
     SetTextColor(hdc, RGB(230, 237, 243));
-    const wchar_t* hdr = L"NA-AIS  v1.6.3 — Neurobiologically Inspired Adaptive Artificial Immune System";
+    const wchar_t* hdr = L"NA-AIS  v1.7.0 — Neurobiologically Inspired Adaptive Artificial Immune System";
     TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
 
     SelectObject(hdc, f_body);
@@ -535,9 +548,176 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     DeleteObject(f_body);
 }
 
+std::string send_control_command(const std::string& cmd, bool& ok_out) {
+    ok_out = false;
+    HANDLE pipe = CreateFileW(L"\\\\.\\pipe\\NaAisControl", GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_ACCESS_DENIED) {
+            return "Administratorrechte fuer Aktionen erforderlich (na_ais_gui.exe als Admin starten).";
+        }
+        return "Steuer-Pipe nicht erreichbar (Win32=" + std::to_string(err) + ").";
+    }
+    const std::string wire = cmd + "\n";
+    DWORD written = 0;
+    if (!WriteFile(pipe, wire.data(), static_cast<DWORD>(wire.size()), &written, nullptr)) {
+        CloseHandle(pipe);
+        return "Senden fehlgeschlagen.";
+    }
+    std::array<char, 4096> buf{};
+    DWORD read = 0;
+    std::string reply = "Keine Antwort vom Dienst.";
+    if (ReadFile(pipe, buf.data(), static_cast<DWORD>(buf.size() - 1), &read, nullptr) && read > 0) {
+        reply.assign(buf.data(), read);
+        while (!reply.empty() && (reply.back() == '\r' || reply.back() == '\n')) reply.pop_back();
+        if (reply.rfind("OK|", 0) == 0) {
+            ok_out = true;
+            reply = reply.substr(3);
+        } else if (reply.rfind("ERR|", 0) == 0) {
+            reply = reply.substr(4);
+        }
+    }
+    CloseHandle(pipe);
+    return reply;
+}
+
+void populate_findings_list(HWND dlg) {
+    HWND lb = GetDlgItem(dlg, kListFindingsId);
+    if (!lb) return;
+    SendMessageW(lb, LB_RESETCONTENT, 0, 0);
+    g_dialog_items.clear();
+    for (auto it = g_view.alerts.rbegin(); it != g_view.alerts.rend(); ++it) {
+        if (it->process.empty()) continue;
+        g_dialog_items.push_back(*it);
+        const std::string short_sha = it->sha256.size() > 12 ? (it->sha256.substr(0, 12) + "...") : (it->sha256.empty() ? "-" : it->sha256);
+        const std::string line = "[" + it->state + "] " + it->process + " (PID " + (it->pid.empty() ? "0" : it->pid) +
+                                 ") | risk=" + (it->risk.empty() ? "0" : it->risk) +
+                                 " | sha=" + short_sha + " | " + (it->path.empty() ? "(kein Pfad)" : it->path);
+        const std::wstring wl = widen(line);
+        SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wl.c_str()));
+    }
+    if (!g_dialog_items.empty()) {
+        SendMessageW(lb, LB_SETCURSEL, 0, 0);
+    }
+}
+
+LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE:
+            CreateWindowW(L"LISTBOX", nullptr,
+                          WS_VISIBLE | WS_CHILD | WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY,
+                          16, 16, 788, 300,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kListFindingsId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Freigeben (SHA-256 + Pfad)", WS_VISIBLE | WS_CHILD,
+                          16, 330, 210, 32,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnAllowId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Quarantäne", WS_VISIBLE | WS_CHILD,
+                          240, 330, 140, 32,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnQuarantineId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Entfernen…", WS_VISIBLE | WS_CHILD,
+                          394, 330, 140, 32,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnRemoveId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Schließen", WS_VISIBLE | WS_CHILD,
+                          684, 330, 120, 32,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnCloseFindingsId)), nullptr, nullptr);
+            CreateWindowW(L"STATIC", L"Wähle einen Fund aus und führe eine Aktion aus (benötigt Administratorrechte).",
+                          WS_VISIBLE | WS_CHILD,
+                          16, 374, 788, 24,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLblFindingStatusId)), nullptr, nullptr);
+            populate_findings_list(hwnd);
+            return 0;
+        case WM_COMMAND: {
+            const int id = LOWORD(wp);
+            if (id == kBtnCloseFindingsId) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (id == kBtnAllowId || id == kBtnQuarantineId || id == kBtnRemoveId) {
+                HWND lb = GetDlgItem(hwnd, kListFindingsId);
+                const LRESULT sel = SendMessageW(lb, LB_GETCURSEL, 0, 0);
+                if (sel == LB_ERR || static_cast<std::size_t>(sel) >= g_dialog_items.size()) {
+                    SetDlgItemTextW(hwnd, kLblFindingStatusId, L"Bitte zuerst einen Eintrag auswählen.");
+                    return 0;
+                }
+                const auto& item = g_dialog_items[static_cast<std::size_t>(sel)];
+                if (item.sha256.size() != 64 || item.path.empty()) {
+                    SetDlgItemTextW(hwnd, kLblFindingStatusId,
+                                    L"Eintrag hat keinen vollständigen SHA-256-Hash oder Pfad — Aktion verweigert.");
+                    return 0;
+                }
+                const char* act = (id == kBtnAllowId) ? "ALLOW"
+                                : (id == kBtnQuarantineId) ? "QUARANTINE"
+                                : "REMOVE";
+                if (id == kBtnRemoveId) {
+                    const std::wstring q = L"Datei dauerhaft entfernen und Prozess beenden?\n\nProzess: " +
+                                           widen(item.process) + L" (PID " + widen(item.pid) +
+                                           L")\nPfad: " + widen(item.path) +
+                                           L"\nSHA-256: " + widen(item.sha256);
+                    if (MessageBoxW(hwnd, q.c_str(), L"NA-AIS — Fund entfernen bestätigen",
+                                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                        return 0;
+                    }
+                }
+                const std::string cmd = std::string(act) + "|" +
+                                        (item.pid.empty() ? "0" : item.pid) + "|" +
+                                        (item.creation_time_ft.empty() ? "0" : item.creation_time_ft) + "|" +
+                                        item.sha256 + "|" +
+                                        item.process + "|" +
+                                        item.path;
+                bool ok = false;
+                const std::string reply = send_control_command(cmd, ok);
+                const std::wstring status = (ok ? L"[OK] " : L"[FEHLER] ") + widen(reply);
+                SetDlgItemTextW(hwnd, kLblFindingStatusId, status.c_str());
+                if (ok) {
+                    load_live_state();
+                    populate_findings_list(hwnd);
+                }
+                return 0;
+            }
+            return 0;
+        }
+        case WM_DESTROY:
+            g_findings_hwnd = nullptr;
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+void open_findings_dialog(HWND parent) {
+    if (g_findings_hwnd && IsWindow(g_findings_hwnd)) {
+        SetForegroundWindow(g_findings_hwnd);
+        populate_findings_list(g_findings_hwnd);
+        return;
+    }
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = findings_wnd_proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"NaAisFindingsWnd";
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        RegisterClassW(&wc);
+        registered = true;
+    }
+    g_findings_hwnd = CreateWindowW(
+        L"NaAisFindingsWnd",
+        L"NA-AIS v1.7.0 — Funde verwalten (Freigeben / Quarantäne / Entfernen)",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+        CW_USEDEFAULT, CW_USEDEFAULT, 836, 446,
+        parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (g_findings_hwnd) {
+        ShowWindow(g_findings_hwnd, SW_SHOW);
+        UpdateWindow(g_findings_hwnd);
+    }
+}
+
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE:
+            CreateWindowW(L"BUTTON", L"Funde verwalten…", WS_VISIBLE | WS_CHILD, 636, 18, 152, 28,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnFindingsId)), nullptr, nullptr);
             CreateWindowW(L"BUTTON", L"DE / EN", WS_VISIBLE | WS_CHILD, 800, 18, 90, 28,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnLangId)), nullptr, nullptr);
             CreateWindowW(L"BUTTON", L"Refresh", WS_VISIBLE | WS_CHILD, 902, 18, 90, 28,
@@ -566,6 +746,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 load_live_state();
                 update_tray_tooltip();
                 InvalidateRect(hwnd, nullptr, TRUE);
+            } else if (LOWORD(wp) == kBtnFindingsId || LOWORD(wp) == kMenuFindingsId) {
+                load_live_state();
+                open_findings_dialog(hwnd);
             } else if (LOWORD(wp) == kMenuOpenId) {
                 ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
@@ -618,7 +801,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
 
     g_hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"NA-AIS v1.6.3 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
+        L"NA-AIS v1.7.0 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
         WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
         nullptr, nullptr, hInst, nullptr);
