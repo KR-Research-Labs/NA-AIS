@@ -111,7 +111,7 @@ void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD 
 
 void update_tray_tooltip() {
     if (!g_hwnd) return;
-    std::wstring tip = L"NA-AIS v1.7.1 | " +
+    std::wstring tip = L"NA-AIS v1.7.2 | " +
                        (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
                                         std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
                                       : L"Dienst wird gesucht...");
@@ -128,7 +128,7 @@ void add_tray_icon(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = kTrayMsg;
     g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
-    wcscpy_s(g_nid.szTip, L"NA-AIS v1.7.1 — Neurobiologically Inspired Adaptive Artificial Immune System");
+    wcscpy_s(g_nid.szTip, L"NA-AIS v1.7.2 — Neurobiologically Inspired Adaptive Artificial Immune System");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -162,9 +162,22 @@ std::string find_val(const std::string& json, const std::string& key, bool quote
         start = pos + pat2.size();
     }
     if (quoted) {
-        auto end = json.find('"', start);
-        if (end == std::string::npos) return {};
-        return json.substr(start, end - start);
+        std::string out;
+        for (std::size_t i = start; i < json.size(); ++i) {
+            const char ch = json[i];
+            if (ch == '\\' && i + 1 < json.size()) {
+                const char n = json[++i];
+                if (n == '\\' || n == '"' || n == '/') out.push_back(n);
+                else if (n == 'n') out.push_back('\n');
+                else if (n == 'r') out.push_back('\r');
+                else if (n == 't') out.push_back('\t');
+                else out.push_back(n);
+                continue;
+            }
+            if (ch == '"') return out;
+            out.push_back(ch);
+        }
+        return {};
     }
     auto end = json.find_first_of(",\r\n}", start);
     if (end == std::string::npos) return {};
@@ -292,14 +305,32 @@ void load_live_state() {
         }
     }
 
-    // Parse recent assessments summaries
+    // Parse recent assessments summaries (match outer array bracket respecting nested "sensors":[...])
     const auto rpos = j.find("\"recent_assessments\": [");
     if (rpos != std::string::npos) {
-        const auto rend = j.find(']', rpos);
-        std::size_t cur = rpos;
+        const auto arr_start = j.find('[', rpos);
+        std::size_t rend = std::string::npos;
+        if (arr_start != std::string::npos) {
+            int depth = 0;
+            bool in_str = false;
+            for (std::size_t i = arr_start; i < j.size(); ++i) {
+                const char ch = j[i];
+                if (in_str) {
+                    if (ch == '\\' && i + 1 < j.size()) { ++i; continue; }
+                    if (ch == '"') in_str = false;
+                    continue;
+                }
+                if (ch == '"') in_str = true;
+                else if (ch == '[') ++depth;
+                else if (ch == ']') {
+                    if (--depth == 0) { rend = i; break; }
+                }
+            }
+        }
+        std::size_t cur = (arr_start == std::string::npos) ? rpos : arr_start;
         while (rend != std::string::npos && (cur = j.find("{\"id\":", cur)) != std::string::npos && cur < rend) {
             const auto line_end = j.find('}', cur);
-            if (line_end == std::string::npos) break;
+            if (line_end == std::string::npos || line_end > rend) break;
             const std::string obj = j.substr(cur, line_end - cur + 1);
             const std::string id_s = find_val(obj, "id", false);
             std::uint64_t aid = 0;
@@ -437,7 +468,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, f_head);
     SetTextColor(hdc, RGB(230, 237, 243));
-    const wchar_t* hdr = L"NA-AIS  v1.7.1 — Neurobiologically Inspired Adaptive Artificial Immune System";
+    const wchar_t* hdr = L"NA-AIS  v1.7.2 — Neurobiologically Inspired Adaptive Artificial Immune System";
     TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
 
     SelectObject(hdc, f_body);
@@ -703,7 +734,7 @@ void open_findings_dialog(HWND parent) {
     }
     g_findings_hwnd = CreateWindowW(
         L"NaAisFindingsWnd",
-        L"NA-AIS v1.7.1 — Funde verwalten (Freigeben / Quarantäne / Kontrolliertes Entfernen)",
+        L"NA-AIS v1.7.2 — Funde verwalten (Freigeben / Quarantäne / Kontrolliertes Entfernen)",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
         CW_USEDEFAULT, CW_USEDEFAULT, 836, 446,
         parent, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -801,7 +832,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
 
     g_hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"NA-AIS v1.7.1 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
+        L"NA-AIS v1.7.2 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
         WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
         nullptr, nullptr, hInst, nullptr);
