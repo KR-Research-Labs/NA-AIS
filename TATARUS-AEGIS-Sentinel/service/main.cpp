@@ -710,47 +710,109 @@ int main(int argc, char* argv[]) {
                 return resp;
             }
 
-            if (req.action == sentinel::ipc::ControlAction::Quarantine) {
-                if (req.pid != 0) {
-                    sentinel::ProcessIdentity id;
-                    id.pid = req.pid;
-                    id.creation_time_ft = req.creation_time_ft;
-                    if (req.creation_time_ft != 0) {
-                        (void)enforcer.suspend_process(id, req.process_name);
-                    }
+            auto verify_file_sha256_matches = [](const std::string& path_str, const std::string& expected_hex, std::string& err_out) -> bool {
+                std::error_code f_ec;
+                const std::filesystem::path p(path_str);
+                if (!std::filesystem::exists(p, f_ec) || f_ec) {
+                    err_out = "Datei nicht gefunden";
+                    return false;
                 }
-                const auto qr = enforcer.quarantine_file(req.path, "UI_MANUAL_QUARANTINE", 0);
-                resp.ok = (qr.outcome == sentinel::EnforcementOutcome::Succeeded);
-                resp.detail = qr.detail.empty() ? "Quarantine action completed" : qr.detail;
-                audit_ui(resp.ok ? "QUARANTINE" : "QUARANTINE_FAILED", resp.detail);
-                return resp;
-            }
+                sentinel::Sha256Digest actual{};
+                if (!sentinel::crypto::sha256_file(p, actual)) {
+                    err_out = "SHA-256 konnte nicht gelesen werden";
+                    return false;
+                }
+                sentinel::Sha256Digest expected{};
+                if (!sentinel::crypto::from_hex(expected_hex, expected) ||
+                    !sentinel::crypto::constant_time_equal(actual, expected)) {
+                    err_out = "HASH_MISMATCH_ABORT: Aktueller Datei-SHA-256 stimmt nicht mit dem Fund überein";
+                    return false;
+                }
+                return true;
+            };
 
-            if (req.action == sentinel::ipc::ControlAction::Remove) {
-                if (req.pid != 0) {
-                    sentinel::ProcessIdentity live_id;
-                    if (sentinel::enforcement::EnforcementEngine::query_live_process_identity(req.pid, live_id) &&
-                        (req.creation_time_ft == 0 || live_id.creation_time_ft == req.creation_time_ft)) {
-                        HANDLE hProc = OpenProcess(PROCESS_TERMINATE, FALSE, req.pid);
-                        if (hProc) {
-                            TerminateProcess(hProc, 1);
-                            CloseHandle(hProc);
-                        }
+            auto handle_bound_verify_and_suspend = [&](const sentinel::ipc::ControlRequest& r, std::string& note_out) -> bool {
+                if (r.pid == 0) return true;
+                if (r.creation_time_ft == 0) {
+                    note_out = "Prozess-Identität unvollständig (creation_time_ft=0) — Prozess nicht angetastet";
+                    return false;
+                }
+                HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME, FALSE, r.pid);
+                if (!hProc) {
+                    note_out = "Prozess nicht mehr aktiv oder Zugriff verweigert (Win32=" + std::to_string(GetLastError()) + ")";
+                    return true;
+                }
+                FILETIME ft_create{}, ft_exit{}, ft_kernel{}, ft_user{};
+                const bool got_times = (GetProcessTimes(hProc, &ft_create, &ft_exit, &ft_kernel, &ft_user) != FALSE);
+                const std::uint64_t live_ct = got_times
+                    ? ((static_cast<std::uint64_t>(ft_create.dwHighDateTime) << 32) | ft_create.dwLowDateTime)
+                    : 0ULL;
+                wchar_t wpath[MAX_PATH * 4]{};
+                DWORD wlen = static_cast<DWORD>(std::size(wpath));
+                const bool got_path = (QueryFullProcessImageNameW(hProc, 0, wpath, &wlen) != FALSE);
+                std::string live_path;
+                if (got_path && wlen > 0) {
+                    const int n = WideCharToMultiByte(CP_UTF8, 0, wpath, static_cast<int>(wlen), nullptr, 0, nullptr, nullptr);
+                    if (n > 0) {
+                        live_path.resize(static_cast<std::size_t>(n));
+                        WideCharToMultiByte(CP_UTF8, 0, wpath, static_cast<int>(wlen), live_path.data(), n, nullptr, nullptr);
                     }
                 }
-                std::error_code rm_ec;
-                const bool removed = std::filesystem::remove(req.path, rm_ec);
-                if (removed) {
-                    resp.ok = true;
-                    resp.detail = "Datei entfernt";
-                } else if (!rm_ec && !std::filesystem::exists(req.path, rm_ec)) {
-                    resp.ok = true;
-                    resp.detail = "Datei war bereits nicht mehr vorhanden";
-                } else {
-                    resp.ok = false;
-                    resp.detail = "Entfernen fehlgeschlagen: " + rm_ec.message();
+                const bool ct_ok = (live_ct == r.creation_time_ft);
+                const bool path_ok = sentinel::policy::UiAllowlist::normalize_path(live_path) ==
+                                     sentinel::policy::UiAllowlist::normalize_path(r.path);
+                if (!ct_ok || !path_ok) {
+                    CloseHandle(hProc);
+                    note_out = "PROCESS_IDENTITY_MISMATCH_ABORT: PID-Reuse oder Pfadabweichung erkannt";
+                    return false;
                 }
-                audit_ui(resp.ok ? "REMOVE" : "REMOVE_FAILED", resp.detail);
+                // Suspend directly on the verified handle (zero TOCTOU between verify and action).
+                using NtSuspendFn = LONG(NTAPI*)(HANDLE);
+                HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+                auto fn = ntdll ? reinterpret_cast<NtSuspendFn>(GetProcAddress(ntdll, "NtSuspendProcess")) : nullptr;
+                if (fn) {
+                    const LONG status = fn(hProc);
+                    if (status == 0) {
+                        note_out = "Prozess auf verifiziertem Handle suspendiert";
+                    } else {
+                        note_out = "NtSuspendProcess status=" + std::to_string(status);
+                    }
+                }
+                CloseHandle(hProc);
+                return true;
+            };
+
+            if (req.action == sentinel::ipc::ControlAction::Quarantine ||
+                req.action == sentinel::ipc::ControlAction::Remove) {
+                const bool is_remove_req = (req.action == sentinel::ipc::ControlAction::Remove);
+                std::string hash_err;
+                if (!verify_file_sha256_matches(req.path, req.sha256_hex, hash_err)) {
+                    resp.ok = false;
+                    resp.detail = hash_err;
+                    audit_ui(is_remove_req ? "REMOVE_QUARANTINE_ABORTED" : "QUARANTINE_ABORTED", resp.detail);
+                    return resp;
+                }
+                std::string proc_note;
+                if (!handle_bound_verify_and_suspend(req, proc_note)) {
+                    resp.ok = false;
+                    resp.detail = proc_note;
+                    audit_ui(is_remove_req ? "REMOVE_QUARANTINE_ABORTED" : "QUARANTINE_ABORTED", resp.detail);
+                    return resp;
+                }
+                const char* q_tag = is_remove_req ? "UI_MANUAL_REMOVE_QUARANTINE" : "UI_MANUAL_QUARANTINE";
+                const auto qr = enforcer.quarantine_file(req.path, q_tag, 0);
+                resp.ok = (qr.outcome == sentinel::EnforcementOutcome::Succeeded);
+                if (is_remove_req && resp.ok) {
+                    resp.detail = "Kontrolliert & reversibel in Quarantäne verschoben (SHA-256 + Handle verifiziert)";
+                } else {
+                    resp.detail = qr.detail.empty() ? "Quarantine action completed" : qr.detail;
+                }
+                if (!proc_note.empty()) {
+                    resp.detail += " [" + proc_note + "]";
+                }
+                audit_ui(resp.ok ? (is_remove_req ? "REMOVE_VIA_QUARANTINE" : "QUARANTINE")
+                                 : (is_remove_req ? "REMOVE_VIA_QUARANTINE_FAILED" : "QUARANTINE_FAILED"),
+                         resp.detail);
                 return resp;
             }
 
@@ -811,6 +873,21 @@ int main(int argc, char* argv[]) {
                     proto = ev.net_endpoint.protocol.empty() ? "TCP" : ev.net_endpoint.protocol;
                 }
 
+                // Correct security order:
+                // 1. Evaluate identity & behavior (engine.evaluate above)
+                // 2. Check persistent UI allowlist (SHA-256 + path)
+                // 3. Hard security rules ALWAYS take precedence over user allowlist!
+                // 4. Execute resulting policy decision
+                // 5. Record actual unmodified outcome into Evidence Vault
+                const bool allowlisted = !ev.sha256_hex.empty() && !ev.image_path.empty() &&
+                                         ui_allowlist.is_allowed(ev.sha256_hex, ev.image_path);
+                if (allowlisted && !assessment.hard_rule_triggered) {
+                    assessment.immune_state = sentinel::ImmuneState::S1_Orientation;
+                    assessment.process_immune_state = sentinel::ImmuneState::S1_Orientation;
+                    assessment.recommended_action = sentinel::PolicyAction::Allow;
+                    assessment.authorized_action = sentinel::PolicyAction::Allow;
+                }
+
                 const auto enf_res = enforcer.execute(
                     assessment.authorized_action, mode, target_id, ev.process_name, ev.image_path,
                     assessment.hard_rule_id.empty() ? "POLICY" : assessment.hard_rule_id, ev.sequence,
@@ -818,19 +895,11 @@ int main(int argc, char* argv[]) {
                 assessment.executed_action = enf_res.executed_action;
                 assessment.action_state = enf_res.action_state;
                 assessment.enforcement_outcome = enf_res.outcome;
-                assessment.enforcement_detail = enf_res.detail;
+                assessment.enforcement_detail = (allowlisted && !assessment.hard_rule_triggered && enf_res.detail.empty())
+                    ? "Pre-execution allowlist match (SHA-256 + path)"
+                    : enf_res.detail;
                 assessment.primary_path = ev.image_path;
                 assessment.primary_sha256 = ev.sha256_hex;
-
-                if (!ev.sha256_hex.empty() && !ev.image_path.empty() &&
-                    ui_allowlist.is_allowed(ev.sha256_hex, ev.image_path)) {
-                    assessment.immune_state = sentinel::ImmuneState::S1_Orientation;
-                    assessment.process_immune_state = sentinel::ImmuneState::S1_Orientation;
-                    assessment.recommended_action = sentinel::PolicyAction::Allow;
-                    assessment.authorized_action = sentinel::PolicyAction::Allow;
-                    assessment.executed_action = sentinel::PolicyAction::Allow;
-                    assessment.enforcement_detail = "Approved by persistent UI allowlist (SHA-256 + path)";
-                }
 
                 recent.push_back(assessment);
                 if (recent.size() > 32) recent.erase(recent.begin());

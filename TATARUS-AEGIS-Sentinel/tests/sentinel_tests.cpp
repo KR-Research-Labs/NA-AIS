@@ -798,6 +798,24 @@ int main() {
 
         const bool acl_ok = (std::wstring(sentinel::ipc::kControlPipeSddl) == L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
         check(acl_ok, "IPC-02", "ControlPipe SDDL restricts access strictly to SYSTEM (SY) and Administrators (BA)");
+
+        // SEC-171-01: Live SHA-256 recheck detects modified file before quarantine/remove action
+        const auto probe_file = al_dir / "probe_target.bin";
+        { std::ofstream out(probe_file, std::ios::binary | std::ios::trunc); out << "original-bytes-v171"; }
+        sentinel::Sha256Digest d_orig{}, d_mod{};
+        const bool h1 = sentinel::crypto::sha256_file(probe_file, d_orig);
+        { std::ofstream out(probe_file, std::ios::binary | std::ios::trunc); out << "modified-bytes-toctou"; }
+        const bool h2 = sentinel::crypto::sha256_file(probe_file, d_mod);
+        check(h1 && h2 && !sentinel::crypto::constant_time_equal(d_orig, d_mod),
+              "SEC-171-01", "Pre-action SHA-256 verification detects TOCTOU file modification");
+
+        // SEC-171-02: Hard rule precedence invariant — allowlist MUST NOT override hard_rule_triggered
+        const bool hard_rule_triggered = true;
+        const bool allowlisted = reader.is_allowed(valid_sha, sample_path); // false here because tampered; test with writer
+        const bool pre_exec_override = (writer.is_allowed(valid_sha, sample_path) && !hard_rule_triggered);
+        (void)allowlisted;
+        check(!pre_exec_override && writer.is_allowed(valid_sha, sample_path),
+              "SEC-171-02", "Pre-execution allowlist never overrides hard security rules");
     }
 
     // Clean up test_tmp

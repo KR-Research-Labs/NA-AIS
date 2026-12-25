@@ -2,13 +2,13 @@
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="NA-AIS (Neurobiologically Inspired Adaptive Artificial Immune System)"
            Manufacturer="KR Research Labs (Ralf Kruemmel)"
-           Version="1.7.0.0"
+           Version="1.7.1.0"
            UpgradeCode="C4A9E210-7B3D-4F1E-9C8A-202612250001"
            Scope="perMachine"
            InstallerVersion="500"
            Compressed="yes">
 
-    <SummaryInformation Description="NA-AIS 1.7.0 - Neurobiologically Inspired Adaptive Artificial Immune System for Windows"
+    <SummaryInformation Description="NA-AIS 1.7.1 - Neurobiologically Inspired Adaptive Artificial Immune System for Windows"
                         Manufacturer="KR Research Labs" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of NA-AIS is already installed." />
@@ -181,7 +181,7 @@
                      KeyPath="yes" />
     </Component>
 
-    <Feature Id="ProductFeature" Title="NA-AIS 1.7.0" Level="1">
+    <Feature Id="ProductFeature" Title="NA-AIS 1.7.1" Level="1">
       <ComponentGroupRef Id="NaAisBinaries" />
       <ComponentGroupRef Id="NaAisConfigData" />
       <ComponentRef Id="CmpStartMenuShortcut" />
