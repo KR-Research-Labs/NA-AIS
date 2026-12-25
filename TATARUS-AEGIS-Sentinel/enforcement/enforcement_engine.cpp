@@ -999,7 +999,11 @@ std::size_t EnforcementEngine::rollback_all_suspended_locked() noexcept {
     for (const auto& [pid, expected] : suspended_procs_) {
         HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME, FALSE, pid);
         if (!h) {
-            done.push_back(pid);
+            if (GetLastError() == ERROR_INVALID_PARAMETER) {
+                // Confirmed exited PID: safe to drop from suspended ledger.
+                done.push_back(pid);
+            }
+            // Transient access/OS errors: KEEP entry so watchdog/service retries!
             continue;
         }
         ProcessIdentity live{};
@@ -1010,7 +1014,7 @@ std::size_t EnforcementEngine::rollback_all_suspended_locked() noexcept {
                 (static_cast<std::uint64_t>(ft_c.dwHighDateTime) << 32U) |
                 static_cast<std::uint64_t>(ft_c.dwLowDateTime);
         }
-        if (expected.matches(live) && fn(h) == 0) {
+        if (expected.matches_strict(live) && fn(h) == 0) {
             ++resumed;
             ++circuit_breaker_rollbacks_;
             done.push_back(pid);

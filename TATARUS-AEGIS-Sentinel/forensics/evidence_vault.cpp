@@ -200,6 +200,12 @@ VaultOpenStatus EvidenceVault::open_persistent(const std::filesystem::path& vaul
         // Active vault already exists; remove stale intent only after verifying it below.
     }
     if (!std::filesystem::exists(vault_path, ec) || std::filesystem::file_size(vault_path, ec) == 0) {
+        if (std::filesystem::exists(checkpoint_path_, ec)) {
+            verify_out.valid = false;
+            verify_out.first_error = "MISSING_OR_TRUNCATED_VAULT: checkpoint exists but active vault is missing/empty";
+            recovery_locked_ = true;
+            return VaultOpenStatus::CorruptedPreserved;
+        }
         verify_out.valid = true;
         return VaultOpenStatus::OpenedNew;
     }
@@ -365,6 +371,19 @@ VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
                                 std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(rbody.data()), rbody.size()),
                                 rmac);
                             rec.hmac_hex = crypto::to_hex(rmac);
+                        } else {
+                            // Fail-closed: NEVER append regular record into an unbound segment after anchor write failure!
+                            std::error_code rb_ec;
+                            std::filesystem::rename(seg_path, vault_path_, rb_ec);
+                            if (!rb_ec) {
+                                std::error_code rm_ec;
+                                std::filesystem::remove(rot_intent_path, rm_ec);
+                            } else {
+                                recovery_locked_ = true;
+                            }
+                            --rotation_count_;
+                            --next_seq_;
+                            return VaultRecord{};
                         }
                     } else {
                         std::error_code rm_ec;

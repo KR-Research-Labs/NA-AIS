@@ -55,8 +55,12 @@ void WINAPI collector_ctrl_handler(DWORD ctrl) {
 
 bool verify_envelope(const std::string& raw,
                      std::span<const std::uint8_t> key,
-                     std::uint64_t& last_seq,
+                     std::uint64_t last_seq,
+                     std::uint64_t& accepted_seq_out,
+                     bool& gap_detected_out,
                      std::string& reason) {
+    accepted_seq_out = last_seq;
+    gap_detected_out = false;
     std::string line = raw;
     while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
         line.pop_back();
@@ -104,8 +108,10 @@ bool verify_envelope(const std::string& raw,
         return false;
     }
 
-    last_seq = seq;
-    reason = "OK";
+    // Do NOT mutate caller's last_seq until durable persistence succeeds!
+    accepted_seq_out = seq;
+    gap_detected_out = (last_seq > 0 && seq > last_seq + 1);
+    reason = gap_detected_out ? "OK_GAP_DETECTED" : "OK";
     return true;
 }
 
@@ -216,19 +222,23 @@ int run_collector_loop() {
             if (ReadFile(pipe, buf, sizeof(buf) - 1, &bytes_read, nullptr) && bytes_read > 0) {
                 const std::string envelope(buf, bytes_read);
                 std::string reason;
-                if (verify_envelope(envelope, key, last_seq, reason)) {
+                std::uint64_t candidate_seq = last_seq;
+                bool gap_detected = false;
+                if (verify_envelope(envelope, key, last_seq, candidate_seq, gap_detected, reason)) {
                     const auto rec = collector_vault.append(
-                        sentinel::clock::now_unix_ms(), "VERIFIED_ENVELOPE", envelope);
+                        sentinel::clock::now_unix_ms(),
+                        gap_detected ? "VERIFIED_ENVELOPE_WITH_GAP" : "VERIFIED_ENVELOPE",
+                        envelope);
                     const bool log_ok = sentinel::forensics::EvidenceVault::append_jsonl_line(log_path, rec);
                     bool seq_ok = false;
-                    {
+                    if (log_ok) {
                         const auto tmp_seq = seq_path.string() + ".tmp";
                         HANDLE sh = CreateFileW(
                             std::filesystem::path(tmp_seq).c_str(),
                             GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
                         if (sh != INVALID_HANDLE_VALUE) {
-                            const std::string sdata = std::to_string(last_seq) + "\n";
+                            const std::string sdata = std::to_string(candidate_seq) + "\n";
                             DWORD sw = 0;
                             const BOOL wok = WriteFile(sh, sdata.data(), static_cast<DWORD>(sdata.size()), &sw, nullptr);
                             const BOOL fok = wok ? FlushFileBuffers(sh) : FALSE;
@@ -242,7 +252,13 @@ int run_collector_loop() {
                     }
                     std::string ack;
                     if (log_ok && seq_ok) {
+                        // Transactional commit: advance last_seq ONLY after durable log + cursor flush!
+                        last_seq = candidate_seq;
                         ++accepted;
+                        if (gap_detected) {
+                            std::ofstream rout(rej_path, std::ios::app);
+                            rout << sentinel::clock::now_unix_ms() << "|GAP_DETECTED|seq=" << candidate_seq << "\n";
+                        }
                         const std::string abody = "ACK|" + std::to_string(last_seq) + "|OK";
                         sentinel::Sha256Digest amac{};
                         (void)sentinel::crypto::hmac_sha256(
@@ -251,7 +267,8 @@ int run_collector_loop() {
                             amac);
                         ack = abody + "|" + sentinel::crypto::to_hex(amac) + "\n";
                     } else {
-                        ack = "ERR|" + std::to_string(last_seq) + "|PERSIST_FAILED\n";
+                        // Transactional rollback: last_seq remains unchanged so sender can safely retry!
+                        ack = "ERR|" + std::to_string(candidate_seq) + "|PERSIST_FAILED\n";
                     }
                     DWORD aw = 0;
                     WriteFile(pipe, ack.data(), static_cast<DWORD>(ack.size()), &aw, nullptr);
@@ -330,20 +347,34 @@ int main(int argc, char* argv[]) {
         const std::string bad_body = "2|1700000000000|SELF_TEST|abc123";
         const std::string bad_env = bad_body + "|0000000000000000000000000000000000000000000000000000000000000000";
 
-        std::string r1, r2, r3;
-        const bool ok1 = verify_envelope(valid_env, key, last_seq, r1);
-        const bool ok2 = verify_envelope(valid_env, key, last_seq, r2);
-        const bool ok3 = verify_envelope(bad_env, key, last_seq, r3);
+        std::string r1, r2, r3, r4;
+        std::uint64_t s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+        bool g1 = false, g2 = false, g3 = false, g4 = false;
+        const bool ok1 = verify_envelope(valid_env, key, last_seq, s1, g1, r1);
+        if (ok1) last_seq = s1;
+        const bool ok2 = verify_envelope(valid_env, key, last_seq, s2, g2, r2);
+        const bool ok3 = verify_envelope(bad_env, key, last_seq, s3, g3, r3);
 
-        (void)collector_vault.append(sentinel::clock::now_unix_ms(), "COLLECTOR_SELF_TEST", "auth=ok;replay_rejected=true;hmac_verified=true");
+        // Verify gap detection without advancing last_seq before commit
+        const std::string gap_body = "5|1700000000001|SELF_TEST|def456";
+        sentinel::Sha256Digest gmac{};
+        (void)sentinel::crypto::hmac_sha256(
+            key,
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(gap_body.data()), gap_body.size()),
+            gmac);
+        const std::string gap_env = gap_body + "|" + sentinel::crypto::to_hex(gmac);
+        const bool ok4 = verify_envelope(gap_env, key, last_seq, s4, g4, r4) && g4 && (last_seq == 1);
+
+        (void)collector_vault.append(sentinel::clock::now_unix_ms(), "COLLECTOR_SELF_TEST", "auth=ok;replay_rejected=true;hmac_verified=true;gap_detected=true");
         const auto v = collector_vault.verify_all();
         const bool saved = collector_vault.save_jsonl(self_test_dir / "collector_selftest.jsonl");
-        const bool all_ok = ok1 && !ok2 && !ok3 && v.valid && saved;
+        const bool all_ok = ok1 && !ok2 && !ok3 && ok4 && v.valid && saved;
         std::cout << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
                   << "] self-test=" << (all_ok ? "PASS" : "FAIL")
                   << " valid_env=" << ok1 << "(" << r1 << ")"
                   << " replay_blocked=" << !ok2 << "(" << r2 << ")"
-                  << " bad_hmac_blocked=" << !ok3 << "(" << r3 << ")" << std::endl;
+                  << " bad_hmac_blocked=" << !ok3 << "(" << r3 << ")"
+                  << " gap_detected=" << ok4 << "(" << r4 << ")" << std::endl;
         return all_ok ? 0 : 1;
     }
 

@@ -998,6 +998,26 @@ int main() {
         const bool resume_zero_bad = !sentinel::ipc::parse_control_request(
             "RESUME|0|0|" + valid_sha + "|App.exe|" + sample_path, req, &perr);
         check(ping_ok && resume_zero_bad, "IPC-05", "ControlPipe handles PING cleanly and rejects RESUME with pid=0");
+
+        // VAULT-04: Missing active vault when checkpoint already exists MUST lock into CorruptedPreserved (never OpenedNew!)
+        const auto mv_dir = al_dir / "missing_vault_cp";
+        std::filesystem::create_directories(mv_dir);
+        const auto mv_path = mv_dir / "vault.jsonl";
+        { std::ofstream out(mv_dir / "vault.jsonl.checkpoint", std::ios::binary | std::ios::trunc); out << "{\"seq\":10,\"kgen\":1}\n"; }
+        sentinel::forensics::EvidenceVault mv_v(rot_km.active_key(), rot_km.active_generation());
+        sentinel::forensics::VaultVerifyResult mv_vr{};
+        const auto mv_st = mv_v.open_persistent(mv_path, rot_km, mv_vr);
+        check(mv_st == sentinel::forensics::VaultOpenStatus::CorruptedPreserved &&
+              mv_vr.first_error.find("MISSING_OR_TRUNCATED_VAULT") != std::string::npos,
+              "VAULT-04", "Missing active vault with existing checkpoint locks CorruptedPreserved (never OpenedNew)");
+
+        // POL-02: Unprotected plaintext anti-rollback state file is rejected fail-closed (require DPAPI-V1)
+        const auto pt_rb = p_dir / "plaintext.state";
+        { std::ofstream out(pt_rb, std::ios::binary | std::ios::trunc); out << "1\n"; }
+        sentinel::config::NetworkPolicy pt_pol;
+        const bool pt_rejected = !sentinel::config::load_signed_network_policy(p_json, p_sig, p_tr, pt_rb, pt_pol, true);
+        check(pt_rejected && pt_pol.error_detail.find("DPAPI-V1") != std::string::npos,
+              "POL-02", "Unprotected plaintext anti-rollback state file is rejected (require DPAPI-V1)");
     }
 
     // Clean up test_tmp

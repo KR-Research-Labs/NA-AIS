@@ -541,7 +541,9 @@ bool load_signed_network_policy(const std::filesystem::path& policy_json_path,
                     }
                     plain_ver.assign(reinterpret_cast<const char*>(plain.data()), plain.size());
                 } else {
-                    plain_ver = raw_rb;
+                    out.status = PolicyLoadStatus::InvalidOrTampered;
+                    out.error_detail = "Unprotected plaintext anti-rollback state rejected (require DPAPI-V1)";
+                    return false;
                 }
                 try {
                     std::size_t idx = 0;
