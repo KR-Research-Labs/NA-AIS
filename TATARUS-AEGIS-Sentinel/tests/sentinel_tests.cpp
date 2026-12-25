@@ -660,6 +660,95 @@ int main() {
               "CAUSAL-ID-01", "External access correlation retains directed source and rejects PID reuse");
     }
 
+    // ECDSA-01..10: Native Windows CNG ECDSA P-256 policy trust separation, anti-rollback & key rotation
+    {
+        const std::filesystem::path dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\ecdsa_policy";
+        std::filesystem::create_directories(dir);
+        const auto pol_path = dir / "network_policy.json";
+        const auto sig_path = dir / "network_policy.json.sig";
+        const auto priv1 = dir / "admin_signing_1.dpapi";
+        const auto priv2 = dir / "admin_signing_2.dpapi";
+        const auto trusted = dir / "policy_trusted_keys.txt";
+        const auto wrong_trusted = dir / "wrong_trusted_keys.txt";
+        const auto rollback = dir / "policy_version.state";
+
+        const std::string json_v1 = "{\"schema_version\":\"1.6.2\",\"blocked_ports\":[4444],\"blocked_ips\":[]}";
+        const std::string json_v2 = "{\"schema_version\":\"1.6.2\",\"blocked_ports\":[4444,5555],\"blocked_ips\":[]}";
+        const std::string json_tampered = "{\"schema_version\":\"1.6.2\",\"blocked_ports\":[9999],\"blocked_ips\":[]}";
+        { std::ofstream out(pol_path, std::ios::binary | std::ios::trunc); out << json_v1; }
+
+        std::string kid1, kid2, wrong_kid, err;
+        const bool kg1 = sentinel::config::generate_ecdsa_policy_keypair(priv1, trusted, kid1, err);
+        const bool kg_wrong = sentinel::config::generate_ecdsa_policy_keypair(dir / "wrong.dpapi", wrong_trusted, wrong_kid, err);
+        const bool s1 = sentinel::config::sign_network_policy_ecdsa(pol_path, priv1, 2, kid1, err);
+
+        // ECDSA-01: Valid signature accepted
+        sentinel::config::NetworkPolicy p1;
+        const bool v1_ok = sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p1, true);
+        check(kg1 && s1 && v1_ok && p1.status == sentinel::config::PolicyLoadStatus::ValidAuthenticated &&
+                  p1.policy_version == 2 && p1.key_id == kid1,
+              "ECDSA-01", "Valid CNG ECDSA P-256 signed policy accepted");
+
+        // ECDSA-02: Tampered policy rejected
+        { std::ofstream out(pol_path, std::ios::binary | std::ios::trunc); out << json_tampered; }
+        sentinel::config::NetworkPolicy p2;
+        const bool v2_rej = !sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p2, true);
+        check(v2_rej, "ECDSA-02", "Tampered policy JSON rejected by ECDSA P-256 verification");
+        { std::ofstream out(pol_path, std::ios::binary | std::ios::trunc); out << json_v1; }
+
+        // ECDSA-03: Tampered signature rejected
+        {
+            std::string sig_content;
+            { std::ifstream sin(sig_path, std::ios::binary); sig_content.assign((std::istreambuf_iterator<char>(sin)), std::istreambuf_iterator<char>()); }
+            if (sig_content.size() > 10) sig_content[sig_content.size() - 3] = (sig_content[sig_content.size() - 3] == 'a') ? 'b' : 'a';
+            std::ofstream sout(sig_path, std::ios::binary | std::ios::trunc);
+            sout << sig_content;
+        }
+        sentinel::config::NetworkPolicy p3;
+        const bool v3_rej = !sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p3, true);
+        check(v3_rej, "ECDSA-03", "Tampered signature sidecar rejected");
+
+        // Restore valid v2 sig for remaining checks
+        (void)sentinel::config::sign_network_policy_ecdsa(pol_path, priv1, 2, kid1, err);
+
+        // ECDSA-04: Wrong public key store rejected
+        sentinel::config::NetworkPolicy p4;
+        const bool v4_rej = kg_wrong && !sentinel::config::load_signed_network_policy(pol_path, sig_path, wrong_trusted, rollback, p4, true);
+        check(v4_rej, "ECDSA-04", "Policy signed with untrusted key rejected against wrong public key store");
+
+        // ECDSA-05: Signer/verifier separation (delete private key, verifier still succeeds with public key only!)
+        std::filesystem::remove(priv1);
+        sentinel::config::NetworkPolicy p5;
+        const bool v5_ok = !std::filesystem::exists(priv1) &&
+                           sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p5, true);
+        check(v5_ok, "ECDSA-05", "Verifier succeeds using ONLY public key store (private key absent)");
+
+        // ECDSA-06: Missing signature fails closed
+        std::filesystem::remove(sig_path);
+        sentinel::config::NetworkPolicy p6;
+        const bool v6_rej = !sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p6, true) &&
+                            p6.status == sentinel::config::PolicyLoadStatus::InvalidOrTampered;
+        check(v6_rej, "ECDSA-06", "Missing .sig sidecar fails closed under require_signed=true");
+
+        // ECDSA-07: Anti-rollback rejects older policy version (v1 < accepted v2)
+        const bool kg2 = sentinel::config::generate_ecdsa_policy_keypair(priv2, trusted, kid2, err);
+        const bool s_old = sentinel::config::sign_network_policy_ecdsa(pol_path, priv2, 1, kid2, err);
+        sentinel::config::NetworkPolicy p7;
+        const bool v7_rej = kg2 && s_old &&
+                            !sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p7, true) &&
+                            p7.error_detail.find("rollback") != std::string::npos;
+        check(v7_rej, "ECDSA-07", "Anti-rollback rejects validly signed older policy version (v1 < v2)");
+
+        // ECDSA-08: Controlled key rotation (new key signs v3 -> accepted with multi-key store)
+        { std::ofstream out(pol_path, std::ios::binary | std::ios::trunc); out << json_v2; }
+        const bool s_rot = sentinel::config::sign_network_policy_ecdsa(pol_path, priv2, 3, kid2, err);
+        sentinel::config::NetworkPolicy p8;
+        const bool v8_ok = s_rot &&
+                           sentinel::config::load_signed_network_policy(pol_path, sig_path, trusted, rollback, p8, true) &&
+                           p8.policy_version == 3 && p8.key_id == kid2 && p8.blocked_ports.size() == 2;
+        check(v8_ok, "ECDSA-08", "Controlled key rotation accepts policy v3 signed with newly trusted key");
+    }
+
     // Clean up test_tmp
     std::error_code ec;
     std::filesystem::remove_all("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp", ec);

@@ -314,6 +314,14 @@ int main(int argc, char* argv[]) {
     std::filesystem::path net_policy_path;
     std::filesystem::path sign_policy_path;
     std::filesystem::path verify_policy_path;
+    std::filesystem::path keygen_priv_path;
+    std::filesystem::path keygen_trusted_path;
+    std::filesystem::path ecdsa_sign_policy_path;
+    std::filesystem::path ecdsa_priv_key_path;
+    std::uint64_t ecdsa_policy_version = 1;
+    std::filesystem::path ecdsa_verify_policy_path;
+    std::filesystem::path ecdsa_trusted_path;
+    std::filesystem::path ecdsa_rollback_path;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -343,6 +351,19 @@ int main(int argc, char* argv[]) {
             sign_policy_path = argv[++i];
         } else if (arg == "--verify-policy" && i + 1 < argc) {
             verify_policy_path = argv[++i];
+        } else if (arg == "--keygen-policy" && i + 2 < argc) {
+            keygen_priv_path = argv[++i];
+            keygen_trusted_path = argv[++i];
+        } else if (arg == "--sign-policy-ecdsa" && i + 3 < argc) {
+            ecdsa_sign_policy_path = argv[++i];
+            ecdsa_priv_key_path = argv[++i];
+            ecdsa_policy_version = std::stoull(argv[++i]);
+        } else if (arg == "--verify-policy-ecdsa" && i + 2 < argc) {
+            ecdsa_verify_policy_path = argv[++i];
+            ecdsa_trusted_path = argv[++i];
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                ecdsa_rollback_path = argv[++i];
+            }
         } else if (arg == "--runtime-dir" && i + 1 < argc) {
             runtime_dir = argv[++i];
         } else if (arg == "--mode" && i + 1 < argc) {
@@ -374,6 +395,46 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "[SCM] Uninstalled service NaAisService." << std::endl;
         return 0;
+    }
+
+    if (!keygen_priv_path.empty()) {
+        std::string kid, err;
+        if (!sentinel::config::generate_ecdsa_policy_keypair(keygen_priv_path, keygen_trusted_path, kid, err)) {
+            std::cerr << "[POLICY-ECDSA] Keygen FAILED: " << err << std::endl;
+            return 20;
+        }
+        std::cout << "[POLICY-ECDSA] KEYGEN OK | key_id=" << kid
+                  << " | priv=" << keygen_priv_path.string()
+                  << " | trusted_keys=" << keygen_trusted_path.string() << std::endl;
+        return 0;
+    }
+
+    if (!ecdsa_sign_policy_path.empty()) {
+        std::string kid, err;
+        if (!sentinel::config::sign_network_policy_ecdsa(
+                ecdsa_sign_policy_path, ecdsa_priv_key_path, ecdsa_policy_version, kid, err)) {
+            std::cerr << "[POLICY-ECDSA] Sign FAILED: " << err << std::endl;
+            return 21;
+        }
+        std::cout << "[POLICY-ECDSA] SIGNED OK | key_id=" << kid
+                  << " | version=" << ecdsa_policy_version
+                  << " | sig=" << ecdsa_sign_policy_path.string() << ".sig" << std::endl;
+        return 0;
+    }
+
+    if (!ecdsa_verify_policy_path.empty()) {
+        auto sig_p = ecdsa_verify_policy_path;
+        sig_p += ".sig";
+        sentinel::config::NetworkPolicy check;
+        const bool ok = sentinel::config::load_signed_network_policy(
+            ecdsa_verify_policy_path, sig_p, ecdsa_trusted_path, ecdsa_rollback_path, check, true);
+        std::cout << "[POLICY-ECDSA] status=" << sentinel::config::to_string(check.status)
+                  << " version=" << check.policy_version
+                  << " key_id=" << check.key_id
+                  << " (" << check.blocked_ports.size() << " ports, "
+                  << check.blocked_ips.size() << " IPs)"
+                  << (check.error_detail.empty() ? "" : " | " + check.error_detail) << std::endl;
+        return (ok && check.status == sentinel::config::PolicyLoadStatus::ValidAuthenticated) ? 0 : 22;
     }
 
     if (!sign_policy_path.empty() || !verify_policy_path.empty()) {
@@ -487,16 +548,29 @@ int main(int argc, char* argv[]) {
         if (net_policy_path.empty()) {
             net_policy_path = runtime_dir.parent_path() / "config" / "network_policy.json";
         }
+        auto ecdsa_sig_path = net_policy_path;
+        ecdsa_sig_path += ".sig";
+        const auto trusted_keys_path = net_policy_path.parent_path() / "policy_trusted_keys.txt";
+        const auto rollback_state_path = runtime_dir / "policy_version.state";
+        std::error_code pol_ec;
+        const bool use_ecdsa = std::filesystem::exists(trusted_keys_path, pol_ec) ||
+                               std::filesystem::exists(ecdsa_sig_path, pol_ec);
+
         const bool require_auth_policy =
             (mode == sentinel::OperatingMode::Protect || mode == sentinel::OperatingMode::Containment) &&
             !allow_unsigned_pilot;
         sentinel::config::NetworkPolicy net_pol;
-        const bool pol_ok = sentinel::config::load_network_policy(
-            net_policy_path, net_pol, key_mgr.active_key(), require_auth_policy);
+        const bool pol_ok = use_ecdsa
+            ? sentinel::config::load_signed_network_policy(
+                  net_policy_path, ecdsa_sig_path, trusted_keys_path, rollback_state_path, net_pol, require_auth_policy)
+            : sentinel::config::load_network_policy(
+                  net_policy_path, net_pol, key_mgr.active_key(), require_auth_policy);
         std::string policy_status = sentinel::config::to_string(net_pol.status);
         if (require_auth_policy && (!pol_ok || net_pol.status != sentinel::config::PolicyLoadStatus::ValidAuthenticated)) {
             std::cerr << "[INTEGRITY_ALARM] Fail-closed: " << sentinel::to_string(mode)
-                      << " mode requires an HMAC-authenticated policy (status=" << policy_status
+                      << " mode requires an authenticated policy ("
+                      << (use_ecdsa ? "ECDSA-P256" : "HMAC")
+                      << ", status=" << policy_status
                       << ", detail=" << net_pol.error_detail
                       << "). Downgrading to safe Observe mode!\n";
             mode = sentinel::OperatingMode::Observe;
@@ -509,6 +583,7 @@ int main(int argc, char* argv[]) {
                 sensors.add_blocked_network_ip(ip);
             }
             std::cout << "[POLICY] status=" << policy_status
+                      << (use_ecdsa ? " [ECDSA-P256 v" + std::to_string(net_pol.policy_version) + " kid=" + net_pol.key_id + "]" : "")
                       << " (" << net_pol.blocked_ports.size() << " ports, "
                       << net_pol.blocked_ips.size() << " IPs) from "
                       << net_policy_path.string() << "\n";

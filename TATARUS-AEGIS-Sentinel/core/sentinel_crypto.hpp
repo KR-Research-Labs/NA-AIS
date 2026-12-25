@@ -35,4 +35,20 @@ namespace sentinel::crypto {
 [[nodiscard]] bool load_dpapi_key(const std::filesystem::path& path,
                                   std::vector<std::uint8_t>& key_out) noexcept;
 
+// Generic byte-buffer hex encoding/decoding (used for ECDSA P-256 public keys & signatures).
+[[nodiscard]] std::string bytes_to_hex(std::span<const std::uint8_t> bytes);
+[[nodiscard]] bool bytes_from_hex(std::string_view hex, std::vector<std::uint8_t>& out) noexcept;
+
+// Native Windows CNG ECDSA P-256 asymmetric signing & verification (zero external libraries).
+// Keeps policy signing private key strictly separated from the LocalSystem verification service.
+[[nodiscard]] bool ecdsa_p256_generate_keypair(std::vector<std::uint8_t>& priv_blob_out,
+                                               std::vector<std::uint8_t>& pub_blob_out,
+                                               std::string& key_id_hex_out) noexcept;
+[[nodiscard]] bool ecdsa_p256_sign_sha256(std::span<const std::uint8_t> priv_blob,
+                                          std::span<const std::uint8_t> data,
+                                          std::vector<std::uint8_t>& sig_out) noexcept;
+[[nodiscard]] bool ecdsa_p256_verify_sha256(std::span<const std::uint8_t> pub_blob,
+                                            std::span<const std::uint8_t> data,
+                                            std::span<const std::uint8_t> sig) noexcept;
+
 } // namespace sentinel::crypto

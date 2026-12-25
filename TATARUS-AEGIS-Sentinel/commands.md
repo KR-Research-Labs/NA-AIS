@@ -115,23 +115,32 @@ Get-Content "C:\ProgramData\NA-AIS\runtime\collector\collector_vault.jsonl" -Tai
 
 ---
 
-## 4. Policy signieren & prüfen (Fail-Closed HMAC)
+## 4. Policy signieren & prüfen (ECDSA P-256, empfohlen ab v1.6.2)
 
 > [!IMPORTANT]
-> In **`Protect`** und **`Containment`** erzwingt Sentinel v1.6.0 eine **HMAC-signierte Policy**. Fehlt `network_policy.json.hmac` oder ist die Signatur ungültig, stuft der Dienst automatisch in den sicheren **`Observe`**-Modus zurück (`FAIL_CLOSED_OBSERVE:INVALID_OR_TAMPERED`).
+> Ab **`NA-AIS v1.6.2`** ist die Policy-Signierung **asymmetrisch** per nativem Windows-CNG **ECDSA P-256** vollständig vom `LocalSystem`-Vault-Schlüssel getrennt. Der Administrator signiert mit einem eigenen DPAPI-geschützten Privatschlüssel; **`NaAisService`** benötigt nur den öffentlichen Schlüssel in `policy_trusted_keys.txt` (+ Anti-Rollback via `policy_version.state`).
 
-### Policy signieren *(Administrator erforderlich für `ProgramData`)*
+### 1) ECDSA-P256-Schlüsselpaar erzeugen *(Administrator)*
 ```powershell
 & "C:\Program Files\NA-AIS\bin\na_ais_service.exe" `
-  --sign-policy "C:\ProgramData\NA-AIS\config\network_policy.json" `
-  --runtime-dir "C:\ProgramData\NA-AIS\runtime"
+  --keygen-policy "C:\Users\ralfk\.na_ais\admin_policy_signing.dpapi" `
+  "C:\ProgramData\NA-AIS\config\policy_trusted_keys.txt"
 ```
 
-### Policy-Signatur verifizieren *(Administrator erforderlich für `ProgramData`)*
+### 2) Policy mit Version signieren *(Administrator)*
 ```powershell
 & "C:\Program Files\NA-AIS\bin\na_ais_service.exe" `
-  --verify-policy "C:\ProgramData\NA-AIS\config\network_policy.json" `
-  --runtime-dir "C:\ProgramData\NA-AIS\runtime"
+  --sign-policy-ecdsa "C:\ProgramData\NA-AIS\config\network_policy.json" `
+  "C:\Users\ralfk\.na_ais\admin_policy_signing.dpapi" 1
+```
+*(Erzeugt `network_policy.json.sig` atomar. Bei jeder Änderung die Versionsnummer hochzählen: `1` → `2` → `3` …)*
+
+### 3) Signatur & Anti-Rollback prüfen *(jederzeit möglich — braucht nur den öffentlichen Schlüssel)*
+```powershell
+& "C:\Program Files\NA-AIS\bin\na_ais_service.exe" `
+  --verify-policy-ecdsa "C:\ProgramData\NA-AIS\config\network_policy.json" `
+  "C:\ProgramData\NA-AIS\config\policy_trusted_keys.txt" `
+  "C:\ProgramData\NA-AIS\runtime\policy_version.state"
 ```
 
 ---
