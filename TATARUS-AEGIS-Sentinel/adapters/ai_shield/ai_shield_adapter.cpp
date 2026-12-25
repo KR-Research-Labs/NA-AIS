@@ -76,7 +76,13 @@ AiShieldEvalResult AiShieldAdapter::evaluate_event(const SensoryEvent& ev, Opera
             : ai_shield::process_guard::SignatureState::unsigned_image;
         pe.parent_external_influenced = (ev.detail.find("quarantine") != std::string::npos);
         evidence = ai_shield::process_guard::evaluate_create_process(pe);
-    } else if (ev.sensor == SensorId::Persistence || ev.sensor == SensorId::Tamper) {
+    } else if ((ev.sensor == SensorId::Persistence || ev.sensor == SensorId::Tamper) &&
+               ev.is_impact_evidence &&
+               ev.detail.find("FileDelete") == std::string::npos &&
+               ev.detail.find("Registry") == std::string::npos) {
+        // CRITICAL SAFETY: Only genuine high-impact file/recovery tampering enters the ransomware detector.
+        // Ordinary Sysmon EID 26 FileDelete (.tmp, .db-shm, caches) and EID 12/13/14 registry events
+        // MUST NEVER be mapped to MutationKind::recovery_tamper (which triggers hard-rule CONTAIN_PROCESS!).
         ai_shield::ransomware::Observation obs{};
         obs.process_id = ev.pid;
         obs.parent_process_id = ev.parent_pid;

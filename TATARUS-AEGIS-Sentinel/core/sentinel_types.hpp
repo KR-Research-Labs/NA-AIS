@@ -177,6 +177,10 @@ struct SensoryEvent final {
     bool authorized_context = false; // TRUE ONLY when authorized_by_policy && !revoked
     bool hard_rule_match = false;
     bool is_discrete_impulse = true;
+    std::uint32_t target_pid = 0;     // Target PID for directed source->target edges
+    std::string causal_edge;          // Directed edge "src_pid:src_img->tgt_pid:tgt_img"
+    bool unbacked_calltrace = false;  // True when CallTrace includes UNKNOWN(...) frames
+    bool is_impact_evidence = false;  // True only for actual mutation/impact/injection evidence
     std::string hard_rule_id;
     std::array<double, 8> features{};
     double severity_hint = 0.0;

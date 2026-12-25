@@ -1,17 +1,16 @@
-# RELEASE READINESS — TATARUS AEGIS SENTINEL v1.0.0
+# RELEASE READINESS — TATARUS AEGIS SENTINEL v1.6.0
 
 ## Produktstatus
 
-**`DEVELOPER_PILOT_READY (USER_MODE)` — Keine produktive Enterprise-Freigabe ohne EV/WHQL-Treibersignierung, 168h-Dauertest und externes Security-Audit.**
+**`DEVELOPER_PILOT_READY (USER_MODE, Observe Default)` — Keine produktive Enterprise-Freigabe ohne EV/WHQL-Treibersignierung, 168h-Dauertest und externes Security-Audit.**
 
-## Erreichte Meilensteine
+## Erreichte Meilensteine (Stand 2026-12-25)
 
-- Vollständige Inventur aller 12 vorhandenen Projekte unter `H:\AI_Secure` + Secret-Scan (1.437 Dateien)
-- Warnungsfreier nativer MSVC-x64-Build (`/W4 /WX`, 0 Fehler, 0 Warnungen) aller 6 ausführbaren Komponenten
-- Echte Integration von `AI-Shield` (`ai_shield_core`), `TATARUS-Research` (`NERVUS` + `PersistentNervousSystem` + `TACMR`), nativem `Cerberus`-Port und `Mycelia` OpenCL-GPU + deterministischem CPU-Fallback
-- 22/22 automatisierte Tests bestanden (`PASS=22 FAIL=0`)
-- Live-Testlauf des Hintergrunddienstes (`sentinel_service.exe`): 102,5 MB RAM, 18 kryptografisch verkettete & verifizierte Evidence-Records (`VALID`, 0 Fehler)
-- Reproduzierbare Ablationsstudie mit realen Messwerten (`VALIDATION/SCIENTIFIC_RESULTS.md`, `VALIDATION/ablation_results.json`)
+- Vollständiger nativer MSVC-x64-Release-Build (`ALL_BUILD`) inkl. WiX-MSI (`release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi`, `1,23 MB`, SHA-256 `6a2497d983a1e894aff3c8f44b7db60aab5e441ed7e411a676197bb14c76b8eb`, Standardmodus `Observe`)
+- Echte Integration von `AI-Shield` (`ai_shield_core`), `TATARUS-Research` SDK v4.0.0 (`NERVUS` + `PersistentNervousSystem` + `TACMR` + `RobotMind`), nativem `Cerberus`-Port und `Mycelia` OpenCL-GPU + deterministischem CPU-Fallback
+- **Allowlist-freie Kausal- & Wirkungsanalyse:** `target_pid` / `causal_edge` (`source -> target`), `CallTrace`-Backing-Prüfung (`UNKNOWN(...)`), Impact- vs. Capability-Gating (`S2_SUSPICION`-Deckel bei wiederholten Einzelsignalen), Safety-Fix für `EID 23/26` (`SAFE-01`), strukturelle `Services\`-Persistenzprüfung (`REG-01`)
+- **`35 / 35 PASS`** in `sentinel_tests.exe`, **`12 / 12 PASS`** in `sentinel_vi_suite.exe`, `sentinel_real_e2e` & `sentinel_collector --self-test` **`PASS`**
+- Live-Neuinstallation (`25.12.2026 06:35`, `Observe`): nur 4 echte `S3_DEFENSE`-Treffer (`OmenCommandCenterBackground.exe -> Explorer.EXE`, `UnbackedCallTrace` + 4 RWX-Regionen), `0× S4_CONTAINMENT`, `0× CONTAIN_PROCESS`
 
 ## Voraussetzung für spätere Produktionsfreigabe
 

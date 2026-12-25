@@ -40,11 +40,9 @@
       </ImageLoad>
     </RuleGroup>
 
-    <!-- EID 8: CreateRemoteThread (always capture cross-process thread injection) -->
+    <!-- EID 8: CreateRemoteThread (always capture cross-process thread injection; no process-name exclusions) -->
     <RuleGroup name="Sentinel_CreateRemoteThread" groupRelation="or">
-      <CreateRemoteThread onmatch="exclude">
-        <SourceImage condition="is">C:\Windows\System32\csrss.exe</SourceImage>
-      </CreateRemoteThread>
+      <CreateRemoteThread onmatch="exclude" />
     </RuleGroup>
 
     <!-- EID 10: ProcessAccess (capture suspicious injection access masks; exclude Defender) -->
@@ -57,6 +55,42 @@
         <GrantedAccess condition="is">0x00000002</GrantedAccess>
         <TargetImage condition="end with">atlas_target.exe</TargetImage>
       </ProcessAccess>
+    </RuleGroup>
+
+    <!-- EID 11: FileCreate (executable/script drops in writable user/system locations) -->
+    <RuleGroup name="Sentinel_FileCreate" groupRelation="or">
+      <FileCreate onmatch="include">
+        <TargetFilename condition="contains">\Temp\</TargetFilename>
+        <TargetFilename condition="contains">\Downloads\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\</TargetFilename>
+        <TargetFilename condition="contains">\Users\Public\</TargetFilename>
+        <TargetFilename condition="contains">\ProgramData\</TargetFilename>
+        <TargetFilename condition="contains">\Start Menu\Programs\Startup\</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+
+    <!-- EID 12/13/14: Registry persistence keys -->
+    <RuleGroup name="Sentinel_RegistryPersistence" groupRelation="or">
+      <RegistryEvent onmatch="include">
+        <TargetObject condition="contains">\CurrentVersion\Run</TargetObject>
+        <TargetObject condition="contains">\CurrentVersion\Winlogon</TargetObject>
+        <TargetObject condition="contains">\CurrentControlSet\Services\</TargetObject>
+        <TargetObject condition="contains">\Image File Execution Options\</TargetObject>
+        <TargetObject condition="contains">\AppInit_DLLs</TargetObject>
+        <TargetObject condition="contains">\Shell\Open\Command</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
+
+    <!-- EID 22: DNS Query context -->
+    <RuleGroup name="Sentinel_DnsQuery" groupRelation="or">
+      <DnsQuery onmatch="exclude">
+        <QueryName condition="end with">.local</QueryName>
+      </DnsQuery>
+    </RuleGroup>
+
+    <!-- EID 26: FileDeleteDetected disabled by default (high volume on .tmp/.db-shm caches) -->
+    <RuleGroup name="Sentinel_FileDeleteDetected" groupRelation="or">
+      <FileDeleteDetected onmatch="include" />
     </RuleGroup>
 
     <!-- EID 25: Process Tampering (always capture hollowing/herpaderping) -->

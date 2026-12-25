@@ -86,23 +86,59 @@ std::uint32_t parse_hex_mask(const std::string& s) noexcept {
     return static_cast<std::uint32_t>(std::strtoul(s.c_str(), nullptr, 16));
 }
 
-bool is_trusted_os_or_av_source(const std::string& path_raw) {
-    const std::string p = to_lower_ascii(path_raw);
-    static constexpr const char* kTrustedSuffixes[] = {
-        "\\windows defender\\msmpeng.exe",
-        "\\windows\\system32\\csrss.exe",
-        "\\windows\\system32\\lsass.exe",
-        "\\windows\\system32\\svchost.exe",
-        "\\windows\\system32\\services.exe",
-        "\\windows\\system32\\werfault.exe",
-        "\\windows\\system32\\conhost.exe",
-        "\\windows\\system32\\smss.exe",
-        "\\windows\\system32\\wininit.exe",
+bool has_unbacked_calltrace(const std::string& trace_raw) {
+    if (trace_raw.empty()) return false;
+    const std::string t = to_lower_ascii(trace_raw);
+    // Sysmon emits UNKNOWN(<addr>) when a stack frame originates from unbacked / manually-mapped memory.
+    return t.find("unknown(") != std::string::npos;
+}
+
+bool is_valid_signature(bool signed_flag, const std::string& status_raw) {
+    if (!signed_flag) return false;
+    const std::string s = to_lower_ascii(status_raw);
+    return s.empty() || s == "valid";
+}
+
+bool is_persistence_registry_path(std::uint32_t event_id, const std::string& key_raw) {
+    const std::string k = to_lower_ascii(key_raw);
+    static constexpr const char* kPersistMarkers[] = {
+        "\\currentversion\\run",
+        "\\currentversion\\runonce",
+        "\\currentversion\\policies\\explorer\\run",
+        "\\currentversion\\winlogon",
+        "\\image file execution options\\",
+        "\\windows\\appinit_dlls",
+        "\\shell\\open\\command",
+        "\\schedule\\taskcache\\tasks\\",
     };
-    for (const char* suf : kTrustedSuffixes) {
-        if (p.find(suf) != std::string::npos) return true;
+    for (const char* m : kPersistMarkers) {
+        if (k.find(m) != std::string::npos) return true;
     }
-    if (p.find("\\windowsapps\\microsoft.gamingservices_") != std::string::npos) return true;
+    // Under Services\, only actual execution/persistence values set via EID 13 (SetValue)
+    // represent persistence impact — never runtime \State\, \Diag\, or bare CreateKey events.
+    const bool in_services = (k.find("\\currentcontrolset\\services\\") != std::string::npos ||
+                              k.find("\\controlset001\\services\\") != std::string::npos);
+    if (in_services && event_id == 13) {
+        static constexpr const char* kSvcPersistValues[] = {
+            "\\imagepath", "\\servicedll", "\\start", "\\failurecommand"
+        };
+        for (const char* v : kSvcPersistValues) {
+            const std::size_t vlen = std::char_traits<char>::length(v);
+            if (k.size() >= vlen && k.compare(k.size() - vlen, vlen, v) == 0) return true;
+        }
+    }
+    return false;
+}
+
+bool is_executable_or_script_path(const std::string& path_raw) {
+    const std::string p = to_lower_ascii(path_raw);
+    static constexpr const char* kExts[] = {
+        ".exe", ".dll", ".sys", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".hta", ".msi"
+    };
+    for (const char* ext : kExts) {
+        const std::size_t elen = std::char_traits<char>::length(ext);
+        if (p.size() >= elen && p.compare(p.size() - elen, elen, ext) == 0) return true;
+    }
     return false;
 }
 
@@ -142,6 +178,9 @@ bool SysmonEventDecoder::decode_xml(const std::wstring& xml, SysmonEvent& out) n
         out.parent_process_id = parse_u32_w(xml_data_field(xml, L"ParentProcessId"));
         out.parent_image = wide_to_utf8(xml_data_field(xml, L"ParentImage"));
         out.image_loaded = wide_to_utf8(xml_data_field(xml, L"ImageLoaded"));
+        const std::string signed_str = to_lower_ascii(wide_to_utf8(xml_data_field(xml, L"Signed")));
+        out.signed_flag = (signed_str == "true" || signed_str == "1");
+        out.signature_status = wide_to_utf8(xml_data_field(xml, L"SignatureStatus"));
         out.source_process_guid = wide_to_utf8(xml_data_field(xml, L"SourceProcessGuid"));
         out.source_process_id = parse_u32_w(xml_data_field(xml, L"SourceProcessId"));
         out.source_image = wide_to_utf8(xml_data_field(xml, L"SourceImage"));
@@ -149,6 +188,15 @@ bool SysmonEventDecoder::decode_xml(const std::wstring& xml, SysmonEvent& out) n
         out.target_process_id = parse_u32_w(xml_data_field(xml, L"TargetProcessId"));
         out.target_image = wide_to_utf8(xml_data_field(xml, L"TargetImage"));
         out.granted_access = wide_to_utf8(xml_data_field(xml, L"GrantedAccess"));
+        out.call_trace = wide_to_utf8(xml_data_field(xml, L"CallTrace"));
+        out.start_address = wide_to_utf8(xml_data_field(xml, L"StartAddress"));
+        out.start_module = wide_to_utf8(xml_data_field(xml, L"StartModule"));
+        out.target_filename = wide_to_utf8(xml_data_field(xml, L"TargetFilename"));
+        out.target_object = wide_to_utf8(xml_data_field(xml, L"TargetObject"));
+        out.reg_details = wide_to_utf8(xml_data_field(xml, L"Details"));
+        out.event_type = wide_to_utf8(xml_data_field(xml, L"EventType"));
+        out.query_name = wide_to_utf8(xml_data_field(xml, L"QueryName"));
+        out.query_results = wide_to_utf8(xml_data_field(xml, L"QueryResults"));
         out.destination_ip = wide_to_utf8(xml_data_field(xml, L"DestinationIp"));
         out.destination_port = static_cast<std::uint16_t>(parse_u32_w(xml_data_field(xml, L"DestinationPort")));
         out.protocol = wide_to_utf8(xml_data_field(xml, L"Protocol"));
@@ -295,7 +343,7 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             resolver.forget_guid(sev.process_guid);
             break;
         }
-        case 7: { // ImageLoad (DLL) — context-aware path weighting
+        case 7: { // ImageLoad (DLL) — path + signature-based evaluation (no process allowlist)
             const auto id = resolver.resolve(sev.process_guid, sev.process_id, sev.image);
             ev.sensor = SensorId::MemoryIntegrity;
             ev.pid = id.pid;
@@ -303,16 +351,24 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             ev.image_path = sev.image;
             ev.process_name = extract_basename(sev.image);
             ev.target = extract_basename(sev.image_loaded);
+            const bool sig_ok = is_valid_signature(sev.signed_flag, sev.signature_status);
+            ev.is_signed = sev.signed_flag;
+            ev.signature_valid = sig_ok;
             if (is_windows_system_dll_path(sev.image_loaded)) {
                 ev.detail = "Sysmon EID 7 ImageLoad DLL (System): " + ev.target;
                 ev.severity_hint = 0.01;
                 ev.features[1] = 0.02;
                 ev.is_discrete_impulse = false;
-            } else if (is_writable_user_dll_path(sev.image_loaded)) {
-                ev.detail = "Sysmon EID 7 ImageLoad DLL (WritablePath): " + ev.target;
-                ev.severity_hint = 0.38;
-                ev.features[1] = 0.62;
+            } else if (is_writable_user_dll_path(sev.image_loaded) && !sig_ok) {
+                ev.detail = "Sysmon EID 7 ImageLoad DLL (WritablePath,Unsigned): " + ev.target;
+                ev.severity_hint = 0.34;
+                ev.features[1] = 0.58;
                 ev.is_discrete_impulse = true;
+            } else if (is_writable_user_dll_path(sev.image_loaded)) {
+                ev.detail = "Sysmon EID 7 ImageLoad DLL (WritablePath,SignedValid): " + ev.target;
+                ev.severity_hint = 0.14;
+                ev.features[1] = 0.24;
+                ev.is_discrete_impulse = false;
             } else {
                 ev.detail = "Sysmon EID 7 ImageLoad DLL: " + ev.target;
                 ev.severity_hint = 0.06;
@@ -321,55 +377,170 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             }
             break;
         }
-        case 8: { // CreateRemoteThread — high-signal cross-process injection stimulus
+        case 8: { // CreateRemoteThread — directed source->target injection impact evidence
+            const auto src = resolver.resolve(sev.source_process_guid, sev.source_process_id, sev.source_image);
             const auto tgt = resolver.resolve(sev.target_process_guid, sev.target_process_id, sev.target_image);
+            const bool has_src = (src.pid != 0);
             ev.sensor = SensorId::MemoryIntegrity;
-            ev.pid = tgt.pid;
-            ev.creation_time_ft = tgt.creation_time_ft;
-            ev.image_path = sev.target_image;
-            ev.process_name = extract_basename(sev.target_image);
-            ev.target = extract_basename(sev.source_image);
-            ev.detail = "Sysmon EID 8 CreateRemoteThread: source=" + ev.target + " -> target=" + ev.process_name;
-            ev.severity_hint = 0.62;
-            ev.features[1] = 0.85;
-            ev.features[0] = 0.65;
+            ev.pid = has_src ? src.pid : tgt.pid;
+            ev.creation_time_ft = has_src ? src.creation_time_ft : tgt.creation_time_ft;
+            ev.image_path = has_src ? sev.source_image : sev.target_image;
+            ev.process_name = extract_basename(ev.image_path);
+            ev.target_pid = tgt.pid;
+            const std::string tgt_name = extract_basename(sev.target_image);
+            const std::string src_name = extract_basename(sev.source_image);
+            ev.target = tgt_name;
+            ev.causal_edge = std::to_string(src.pid) + ":" + src_name + "->" +
+                             std::to_string(tgt.pid) + ":" + tgt_name;
+            ev.unbacked_calltrace = sev.start_module.empty() && !sev.start_address.empty();
+            ev.is_impact_evidence = true;
+            ev.detail = "Sysmon EID 8 CreateRemoteThread: edge=" + ev.causal_edge;
+            ev.severity_hint = 0.72;
+            ev.features[1] = 0.90;
+            ev.features[0] = 0.70;
             ev.is_discrete_impulse = true;
             break;
         }
-        case 10: { // ProcessAccess — GrantedAccess bitmask + trusted OS/AV dampening
+        case 10: { // ProcessAccess — directed source->target edge + CallTrace backing check (NO process allowlist!)
+            const auto src = resolver.resolve(sev.source_process_guid, sev.source_process_id, sev.source_image);
             const auto tgt = resolver.resolve(sev.target_process_guid, sev.target_process_id, sev.target_image);
+            const bool has_src = (src.pid != 0);
             ev.sensor = SensorId::MemoryIntegrity;
-            ev.pid = tgt.pid;
-            ev.creation_time_ft = tgt.creation_time_ft;
-            ev.image_path = sev.target_image;
-            ev.process_name = extract_basename(sev.target_image);
-            ev.target = extract_basename(sev.source_image);
+            ev.pid = has_src ? src.pid : tgt.pid;
+            ev.creation_time_ft = has_src ? src.creation_time_ft : tgt.creation_time_ft;
+            ev.image_path = has_src ? sev.source_image : sev.target_image;
+            ev.process_name = extract_basename(ev.image_path);
+            ev.target_pid = tgt.pid;
+            const std::string src_name = extract_basename(sev.source_image);
+            const std::string tgt_name = extract_basename(sev.target_image);
+            ev.target = tgt_name;
+            ev.causal_edge = std::to_string(src.pid) + ":" + src_name + "->" +
+                             std::to_string(tgt.pid) + ":" + tgt_name;
             const std::uint32_t mask = parse_hex_mask(sev.granted_access);
             // PROCESS_CREATE_THREAD (0x2) | PROCESS_VM_OPERATION (0x8) | PROCESS_VM_WRITE (0x20)
             const bool write_or_thread = (mask & (0x0002u | 0x0008u | 0x0020u)) != 0;
-            const bool trusted_src = is_trusted_os_or_av_source(sev.source_image);
-            if (trusted_src || !write_or_thread) {
-                ev.detail = "Sysmon EID 10 ProcessAccess (Routine): source=" + ev.target +
-                            " -> target=" + ev.process_name + " access=" + sev.granted_access;
-                ev.severity_hint = 0.01;
-                ev.features[1] = 0.02;
-                ev.is_discrete_impulse = false;
-            } else {
-                ev.detail = "Sysmon EID 10 ProcessAccess (WriteOrThread): source=" + ev.target +
-                            " -> target=" + ev.process_name + " access=" + sev.granted_access;
-                ev.severity_hint = 0.34;
-                ev.features[1] = 0.58;
+            const bool unbacked = has_unbacked_calltrace(sev.call_trace);
+            ev.unbacked_calltrace = unbacked;
+            if (write_or_thread && unbacked) {
+                // High-signal injection/impact evidence regardless of process name!
+                ev.is_impact_evidence = true;
+                ev.detail = "Sysmon EID 10 ProcessAccess (UnbackedCallTrace): edge=" + ev.causal_edge +
+                            " access=" + sev.granted_access;
+                ev.severity_hint = 0.72;
+                ev.features[1] = 0.90;
+                ev.features[0] = 0.55;
                 ev.is_discrete_impulse = true;
+            } else if (write_or_thread) {
+                // Capability only (handle mask granted from backed code, no proven mutation/injection).
+                ev.is_impact_evidence = false;
+                ev.detail = "Sysmon EID 10 ProcessAccess (CapabilityOnly): edge=" + ev.causal_edge +
+                            " access=" + sev.granted_access;
+                ev.severity_hint = 0.22;
+                ev.features[1] = 0.38;
+                ev.is_discrete_impulse = true;
+            } else {
+                ev.is_impact_evidence = false;
+                ev.detail = "Sysmon EID 10 ProcessAccess (Routine): edge=" + ev.causal_edge +
+                            " access=" + sev.granted_access;
+                ev.severity_hint = 0.02;
+                ev.features[1] = 0.04;
+                ev.is_discrete_impulse = false;
             }
             break;
         }
-        case 25: { // ProcessTampering — critical integrity stimulus
+        case 11: { // FileCreate — track executable/script drops in writable paths as mutation evidence
+            const auto id = resolver.resolve(sev.process_guid, sev.process_id, sev.image);
+            ev.sensor = SensorId::Persistence;
+            ev.pid = id.pid;
+            ev.creation_time_ft = id.creation_time_ft;
+            ev.image_path = sev.image;
+            ev.process_name = extract_basename(sev.image);
+            ev.target = sev.target_filename;
+            const bool writable = is_writable_user_dll_path(sev.target_filename);
+            const bool exec_drop = is_executable_or_script_path(sev.target_filename);
+            if (writable && exec_drop) {
+                ev.is_impact_evidence = true;
+                ev.detail = "Sysmon EID 11 FileCreate (WritableExecDrop): " + sev.target_filename;
+                ev.severity_hint = 0.36;
+                ev.features[5] = 0.50;
+                ev.features[0] = 0.32;
+                ev.is_discrete_impulse = true;
+            } else {
+                ev.is_impact_evidence = false;
+                ev.detail = "Sysmon EID 11 FileCreate: " + sev.target_filename;
+                ev.severity_hint = 0.05;
+                ev.features[5] = 0.08;
+                ev.is_discrete_impulse = false;
+            }
+            break;
+        }
+        case 12:
+        case 13:
+        case 14: { // RegistryEvent — persistence mutation detection
+            const auto id = resolver.resolve(sev.process_guid, sev.process_id, sev.image);
+            ev.sensor = SensorId::Persistence;
+            ev.pid = id.pid;
+            ev.creation_time_ft = id.creation_time_ft;
+            ev.image_path = sev.image;
+            ev.process_name = extract_basename(sev.image);
+            ev.target = sev.target_object;
+            const bool persist = is_persistence_registry_path(sev.event_id, sev.target_object);
+            if (persist) {
+                ev.is_impact_evidence = true;
+                ev.detail = "Sysmon EID " + std::to_string(sev.event_id) +
+                            " RegistryPersistence (" + sev.event_type + "): " + sev.target_object;
+                ev.severity_hint = 0.42;
+                ev.features[5] = 0.62;
+                ev.is_discrete_impulse = true;
+            } else {
+                ev.is_impact_evidence = false;
+                ev.detail = "Sysmon EID " + std::to_string(sev.event_id) +
+                            " RegistryEvent: " + sev.target_object;
+                ev.severity_hint = 0.03;
+                ev.features[5] = 0.05;
+                ev.is_discrete_impulse = false;
+            }
+            break;
+        }
+        case 22: { // DNSEvent — enriches network context
+            const auto id = resolver.resolve(sev.process_guid, sev.process_id, sev.image);
+            ev.sensor = SensorId::Network;
+            ev.pid = id.pid;
+            ev.creation_time_ft = id.creation_time_ft;
+            ev.image_path = sev.image;
+            ev.process_name = extract_basename(sev.image);
+            ev.target = sev.query_name;
+            ev.detail = "Sysmon EID 22 DNSQuery: " + sev.query_name;
+            ev.severity_hint = 0.06;
+            ev.features[2] = 0.12;
+            ev.is_discrete_impulse = false;
+            break;
+        }
+        case 23:
+        case 26: { // FileDelete / FileDeleteDetected — low-severity observation ONLY (NEVER Tamper/recovery_tamper!)
+            const auto id = resolver.resolve(sev.process_guid, sev.process_id, sev.image);
+            ev.sensor = SensorId::Process;
+            ev.pid = id.pid;
+            ev.creation_time_ft = id.creation_time_ft;
+            ev.image_path = sev.image;
+            ev.process_name = extract_basename(sev.image);
+            ev.target = sev.target_filename;
+            ev.is_impact_evidence = false;
+            ev.detail = "Sysmon EID " + std::to_string(sev.event_id) +
+                        " FileDelete: " + sev.target_filename;
+            ev.severity_hint = 0.03;
+            ev.features[0] = 0.05;
+            ev.is_discrete_impulse = false;
+            break;
+        }
+        case 25: { // ProcessTampering — critical integrity impact evidence
             const auto id = resolver.resolve(sev.process_guid, sev.process_id, sev.image);
             ev.sensor = SensorId::MemoryIntegrity;
             ev.pid = id.pid;
             ev.creation_time_ft = id.creation_time_ft;
             ev.image_path = sev.image;
             ev.process_name = extract_basename(sev.image);
+            ev.is_impact_evidence = true;
             ev.detail = "Sysmon EID 25 ProcessTampering: type=" + sev.tamper_type;
             ev.severity_hint = 0.78;
             ev.features[1] = 0.95;
@@ -499,7 +670,9 @@ bool SysmonEventReader::start() noexcept {
     if (active_.load()) return true;
     static constexpr const wchar_t* kChannel = L"Microsoft-Windows-Sysmon/Operational";
     static constexpr const wchar_t* kQuery =
-        L"*[System[(EventID=1 or EventID=3 or EventID=5 or EventID=7 or EventID=8 or EventID=10 or EventID=25)]]";
+        L"*[System[(EventID=1 or EventID=3 or EventID=5 or EventID=7 or EventID=8 or EventID=10 "
+        L"or EventID=11 or EventID=12 or EventID=13 or EventID=14 or EventID=22 or EventID=23 "
+        L"or EventID=25 or EventID=26)]]";
 
     active_.store(true);
     EVT_HANDLE h = EvtSubscribe(
@@ -530,7 +703,7 @@ bool SysmonEventReader::start() noexcept {
 
     subscription_handle_ = h;
     monitor_.set_sysmon_health(SensorHealth::Active,
-                               "Real-time Sysmon bridge active (EID 1,3,5,7,8,10,25 via EvtSubscribe)");
+                               "Real-time Sysmon bridge active (EID 1,3,5,7,8,10,11,12-14,22,23,25,26 via EvtSubscribe)");
     return true;
 }
 

@@ -9,6 +9,7 @@
 #include "../enforcement/enforcement_engine.hpp"
 #include "../forensics/evidence_vault.hpp"
 #include "../sensors/etw_sensor.hpp"
+#include "../sensors/sysmon_bridge.hpp"
 #include "../sensors/windows_sensors.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -249,6 +250,143 @@ int main() {
               "ETW-01", "ETW Process Sensor reports honest health (Active if Admin, Unavailable if non-Admin)");
         etw.stop();
         bus.shutdown();
+    }
+
+    // Harm-based causal gating & allowlist-free Sysmon bridge tests
+    {
+        // 1) Repeating the same single-domain capability signal 25x MUST NOT escalate past S2_Suspicion
+        sentinel::immune::TatarusImmuneCore core;
+        sentinel::SensoryEvent cap_ev;
+        cap_ev.sensor = sentinel::SensorId::MemoryIntegrity;
+        cap_ev.pid = 4242;
+        cap_ev.creation_time_ft = 1001;
+        cap_ev.is_discrete_impulse = true;
+        cap_ev.is_impact_evidence = false;
+        cap_ev.features = { 0.0, 0.58, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+        sentinel::immune::TatarusTelemetry cap_tel{};
+        for (int i = 0; i < 25; ++i) {
+            cap_ev.sequence = static_cast<std::uint64_t>(i + 1);
+            cap_ev.monotonic_ns = sentinel::clock::now_monotonic_ns() + static_cast<std::uint64_t>(i) * 1000000ULL;
+            cap_tel = core.process_event(cap_ev);
+        }
+        check(cap_tel.process_state == sentinel::ImmuneState::S2_Suspicion,
+              "IMPACT-01", "25x repeated single-domain capability signal caps at S2_SUSPICION (no S3/S4 inflation)");
+
+        // 2) Actual impact evidence (e.g., EID 10 with unbacked CallTrace / EID 8 / EID 25) DOES escalate
+        sentinel::SensoryEvent imp_ev = cap_ev;
+        imp_ev.sequence = 26;
+        imp_ev.monotonic_ns = cap_ev.monotonic_ns + 1000000ULL;
+        imp_ev.is_impact_evidence = true;
+        imp_ev.unbacked_calltrace = true;
+        imp_ev.features = { 0.55, 0.90, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+        const auto imp_tel = core.process_event(imp_ev);
+        check(imp_tel.process_state == sentinel::ImmuneState::S3_Defense ||
+                  imp_tel.process_state == sentinel::ImmuneState::S4_Containment,
+              "IMPACT-02", "Actual impact evidence escalates to S3_DEFENSE/S4_CONTAINMENT");
+
+        // 3) Sysmon EID 10: directed source->target attribution + NO process-name allowlist (even svchost.exe!)
+        sentinel::sensors::ProcessIdentityResolver resolver;
+        sentinel::sensors::SysmonEvent eid10;
+        const std::wstring xml_eid10 =
+            L"<Event><System><EventID>10</EventID><EventRecordID>100</EventRecordID></System>"
+            L"<EventData>"
+            L"<Data Name='SourceProcessId'>3132</Data>"
+            L"<Data Name='SourceImage'>C:\\Windows\\System32\\svchost.exe</Data>"
+            L"<Data Name='TargetProcessId'>24080</Data>"
+            L"<Data Name='TargetImage'>C:\\Windows\\System32\\backgroundTaskHost.exe</Data>"
+            L"<Data Name='GrantedAccess'>0x1fffff</Data>"
+            L"<Data Name='CallTrace'>C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|UNKNOWN(0000021A00104000)</Data>"
+            L"</EventData></Event>";
+        check(sentinel::sensors::SysmonEventDecoder::decode_xml(xml_eid10, eid10),
+              "SYSMON-01a", "SysmonEventDecoder parses EID 10 CallTrace");
+        const auto sev10 = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(eid10, resolver, 1);
+        check(sev10.pid == 3132 && sev10.target_pid == 24080 &&
+                  sev10.unbacked_calltrace && sev10.is_impact_evidence &&
+                  sev10.causal_edge.find("3132:svchost.exe->24080:backgroundTaskHost.exe") != std::string::npos,
+              "SYSMON-01b", "EID 10 attributes to source PID, emits causal edge, and flags unbacked CallTrace even for svchost.exe");
+
+        // 4) Sysmon EID 11 / 13 / 22 decode properly
+        sentinel::sensors::SysmonEvent eid11, eid13, eid22;
+        const std::wstring xml_eid11 =
+            L"<Event><System><EventID>11</EventID></System><EventData>"
+            L"<Data Name='ProcessId'>9999</Data>"
+            L"<Data Name='Image'>C:\\Windows\\Temp\\dropper.exe</Data>"
+            L"<Data Name='TargetFilename'>C:\\Users\\Public\\payload.ps1</Data>"
+            L"</EventData></Event>";
+        const std::wstring xml_eid13 =
+            L"<Event><System><EventID>13</EventID></System><EventData>"
+            L"<Data Name='EventType'>SetValue</Data>"
+            L"<Data Name='ProcessId'>9999</Data>"
+            L"<Data Name='Image'>C:\\Windows\\Temp\\dropper.exe</Data>"
+            L"<Data Name='TargetObject'>HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater</Data>"
+            L"</EventData></Event>";
+        const std::wstring xml_eid22 =
+            L"<Event><System><EventID>22</EventID></System><EventData>"
+            L"<Data Name='ProcessId'>9999</Data>"
+            L"<Data Name='Image'>C:\\Windows\\Temp\\dropper.exe</Data>"
+            L"<Data Name='QueryName'>example.com</Data>"
+            L"</EventData></Event>";
+        const bool d_ok = sentinel::sensors::SysmonEventDecoder::decode_xml(xml_eid11, eid11) &&
+                          sentinel::sensors::SysmonEventDecoder::decode_xml(xml_eid13, eid13) &&
+                          sentinel::sensors::SysmonEventDecoder::decode_xml(xml_eid22, eid22);
+        const auto s11 = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(eid11, resolver, 2);
+        const auto s13 = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(eid13, resolver, 3);
+        const auto s22 = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(eid22, resolver, 4);
+        check(d_ok && s11.is_impact_evidence && s13.is_impact_evidence &&
+                  s13.sensor == sentinel::SensorId::Persistence &&
+                  s22.sensor == sentinel::SensorId::Network && s22.target == "example.com",
+              "SYSMON-02", "Sysmon EID 11 (writable exec drop), EID 13 (Run persistence), and EID 22 (DNS) decode cleanly");
+
+        // 5) SAFE-01 Regression: Ordinary Sysmon EID 26 FileDelete (.tmp/.db-shm) MUST NEVER trigger
+        //    AI_SHIELD_RANSOMWARE_CONFIRMED or CONTAIN_PROCESS even in Protect mode!
+        sentinel::sensors::SysmonEvent eid26;
+        const std::wstring xml_eid26 =
+            L"<Event><System><EventID>26</EventID></System><EventData>"
+            L"<Data Name='ProcessId'>19792</Data>"
+            L"<Data Name='Image'>C:\\Users\\ralfk\\AppData\\Local\\Programs\\antigravity\\resources\\bin\\language_server.exe</Data>"
+            L"<Data Name='TargetFilename'>C:\\Users\\ralfk\\.gemini\\antigravity\\conversations\\test.db-shm</Data>"
+            L"</EventData></Event>";
+        const bool d26 = sentinel::sensors::SysmonEventDecoder::decode_xml(xml_eid26, eid26);
+        auto s26 = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(eid26, resolver, 5);
+        sentinel::correlation::SentinelCorrelationEngine prot_eng(false, sentinel::OperatingMode::Protect);
+        bool any_contain = false;
+        for (int i = 0; i < 10; ++i) {
+            s26.sequence = static_cast<std::uint64_t>(100 + i);
+            s26.monotonic_ns = sentinel::clock::now_monotonic_ns() + static_cast<std::uint64_t>(i) * 1000000ULL;
+            const auto res = prot_eng.evaluate(s26, false, false);
+            if (res.hard_rule_triggered || res.authorized_action == sentinel::PolicyAction::ContainProcess) {
+                any_contain = true;
+            }
+        }
+        check(d26 && s26.sensor != sentinel::SensorId::Tamper && !s26.is_impact_evidence && !any_contain,
+              "SAFE-01", "Ordinary Sysmon EID 26 FileDelete NEVER triggers AI_SHIELD_RANSOMWARE_CONFIRMED or CONTAIN_PROCESS");
+
+        // 6) REG-01 Structural precision under Services\: runtime state/CreateKey ignored, ImagePath SetValue flagged
+        sentinel::sensors::SysmonEvent reg_diag, reg_state, reg_img;
+        const bool dr =
+            sentinel::sensors::SysmonEventDecoder::decode_xml(
+                L"<Event><System><EventID>12</EventID></System><EventData>"
+                L"<Data Name='EventType'>CreateKey</Data><Data Name='ProcessId'>18048</Data>"
+                L"<Data Name='Image'>C:\\Program Files\\WindowsApps\\app.exe</Data>"
+                L"<Data Name='TargetObject'>HKLM\\System\\CurrentControlSet\\Services\\Tcpip\\Parameters</Data>"
+                L"</EventData></Event>", reg_diag) &&
+            sentinel::sensors::SysmonEventDecoder::decode_xml(
+                L"<Event><System><EventID>13</EventID></System><EventData>"
+                L"<Data Name='EventType'>SetValue</Data><Data Name='ProcessId'>4</Data>"
+                L"<Data Name='Image'>System</Data>"
+                L"<Data Name='TargetObject'>HKLM\\System\\CurrentControlSet\\Services\\bam\\State\\UserSettings\\S-1-5-21\\Seq</Data>"
+                L"</EventData></Event>", reg_state) &&
+            sentinel::sensors::SysmonEventDecoder::decode_xml(
+                L"<Event><System><EventID>13</EventID></System><EventData>"
+                L"<Data Name='EventType'>SetValue</Data><Data Name='ProcessId'>1864</Data>"
+                L"<Data Name='Image'>C:\\Windows\\System32\\services.exe</Data>"
+                L"<Data Name='TargetObject'>HKLM\\System\\CurrentControlSet\\Services\\EvilSvc\\ImagePath</Data>"
+                L"</EventData></Event>", reg_img);
+        const auto s_diag = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(reg_diag, resolver, 6);
+        const auto s_state = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(reg_state, resolver, 7);
+        const auto s_img = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(reg_img, resolver, 8);
+        check(dr && !s_diag.is_impact_evidence && !s_state.is_impact_evidence && s_img.is_impact_evidence,
+              "REG-01", "Services\\ ignores Tcpip\\Parameters & bam\\State, flags ImagePath SetValue as persistence impact");
     }
 
     // Clean up test_tmp

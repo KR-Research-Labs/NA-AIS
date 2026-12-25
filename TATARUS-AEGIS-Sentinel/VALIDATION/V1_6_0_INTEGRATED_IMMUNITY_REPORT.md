@@ -1,8 +1,9 @@
 # TATARUS AEGIS Sentinel 1.6.0 – Integrated Immunity (Abnahmebericht)
 
-**Datum:** 2026-12-24  
+**Datum:** 2026-12-25 (Aktualisiert nach allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **Zielplattform:** Windows 11 x64 (`C++23`, MSVC `/W4 /WX`, 0 Warnungen)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,23 MB`, SHA-256 `6a2497d983a1e894aff3c8f44b7db60aab5e441ed7e411a676197bb14c76b8eb`)  
 **GitHub-Release:** `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
@@ -24,7 +25,7 @@ Version 1.6.0 ersetzt die frühere Einzeldatei-Einbindung durch die **vollständ
 | Testsuite | Ergebnis |
 |---|---|
 | `tatarus_sdk_integration_test` | **`PASS`** (`obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `snapshot_roundtrip=OK`) |
-| `sentinel_tests` | **`28 / 28 PASS`** (inkl. `OpenCL GPU gfx1034`, `diff = 6.56e-09`) |
+| `sentinel_tests` | **`35 / 35 PASS`** (inkl. `OpenCL GPU gfx1034`, `diff = 6.56e-09`, `IMPACT-01/02`, `SYSMON-01/02`, `SAFE-01`, `REG-01`) |
 | `sentinel_vi_suite` | **`12 / 12 PASS`** |
 | `sentinel_real_e2e` | **`PASS`** (reale Loopback-Erfassung → `BlockNetwork` + Vault-Prüfung + WAL-Recovery) |
 | `sentinel_collector --self-test` | **`PASS`** |

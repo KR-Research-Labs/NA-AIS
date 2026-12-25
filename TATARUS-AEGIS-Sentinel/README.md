@@ -35,7 +35,7 @@ flowchart LR
     subgraph Sensors["1. Fused Windows Telemetry"]
         P["User-Mode Polling\n(Toolhelp32, VirtualQueryEx,\nIP Helper, SetupAPI)"]
         E["ETW Real-Time\n(Kernel-Process)"]
-        S["NERVUS Sysmon Bridge\n(EvtSubscribe: EID 1,3,5,7,8,10,25)"]
+        S["NERVUS Sysmon Bridge\n(EvtSubscribe: EID 1,3,5,7,8,10,11,12-14,22,23,25,26)"]
     end
 
     subgraph Core["2. Immune & Correlation Core"]
@@ -68,9 +68,9 @@ flowchart LR
 |---|---|
 | **`sensors/windows_sensors`** | Live process, SHA-256, Authenticode, TCP/UDP IPv4/IPv6, USB/HID, persistence & round-robin RWX memory scanner |
 | **`sensors/etw_sensor`** | Native `Microsoft-Windows-Kernel-Process` ETW consumer with real `FILETIME` event timestamps |
-| **`sensors/sysmon_bridge`** | Native C++23 `EvtSubscribe` bridge (`SysmonEventReader`, `SysmonEventDecoder`, `ProcessIdentityResolver`, `NervusSysmonAdapter`, `SensorFusionEngine`, `TelemetryQualityMonitor`) with context-aware weighting (`GrantedAccess` bitmask, `System32` vs. writable DLL paths, trusted OS/AV dampening) |
+| **`sensors/sysmon_bridge`** | Allowlist-free native C++23 `EvtSubscribe` bridge (`EID 1,3,5,7,8,10,11,12-14,22,23,25,26`) with directed `source -> target` causality (`causal_edge`, `target_pid`), `CallTrace` backing check (`UNKNOWN(...)`), signature-aware `EID 7`, and structural `Services\` persistence filtering (only `ImagePath`/`ServiceDll`/`Start`/`FailureCommand` on `EID 13`) |
 | **`adapters/ai_shield`** | Static integration of AI-Shield Core (causal graph, audit chain, policy contracts) |
-| **`immune/tatarus_immune_core`** | Static integration of `TATARUS-Research` (`NERVUS`, neural network, physiology, cognition, time-normalized dynamics, process-isolated threat load) |
+| **`immune/tatarus_immune_core`** | Static integration of `TATARUS-Research` (`NERVUS`, neural network, physiology, cognition, time-normalized dynamics, process-isolated threat load) with **Impact vs. Capability gating** (repeated single-domain capability events cap at `S2_SUSPICION`; `S3`/`S4` require impact evidence, multi-domain correlation, or a hard rule) |
 | **`adapters/tacmr`** | Authenticated contextual memory with anti-poisoning and trust revocation |
 | **`adapters/mycelia`** | Spatio-temporal anomaly field (deterministic CPU default; optional OpenCL backend verified on AMD Radeon RX 6500M) |
 | **`policy/deterministic_policy_gate`** | Enforces hard rule invariants — AI scores alone **never** trigger automatic process containment or quarantine |
@@ -99,10 +99,11 @@ All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu
   - `probe1_connected`: `true` → rule `TAS130_E_C_BCED_ED_50571` created autonomously → `probe2_connected`: `false` (`WSAEACCES`) → `autonomous_block_confirmed: true`.
 - **Noisy Benign Controls:** `0 / 3` false positives across `CTRL-01`, `CTRL-02` (DLL + RDP enum), and `CTRL-03` (USB enum + self-APC).
 - **Cross-OS Payload Integrity:** `6 / 6` transfers verified on Ubuntu WSL 2 via exact nonce + SHA-256.
-- **Automated Test Suites (`v1.4.0`, MSVC `/W4 /WX`, 0 warnings):**
-  - `sentinel_tests.exe`: **28 / 28 PASS** (incl. OpenCL RX 6500M `gfx1034`, `diff = 6.5603e-09`)
+- **Automated Test Suites (`v1.6.0`, updated `2026-12-25`):**
+  - `sentinel_tests.exe`: **35 / 35 PASS** (incl. OpenCL RX 6500M `gfx1034`, `diff = 6.5603e-09`, plus `IMPACT-01`, `IMPACT-02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`)
   - `sentinel_vi_suite.exe`: **12 / 12 PASS** (100 restarts, 10,001 events, key rotation, 4×250 parallel vault writes)
   - `sentinel_real_e2e.exe` & `sentinel_collector.exe --self-test`: **PASS**
+  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.23 MB`, SHA-256 `6a2497d983a1e894aff3c8f44b7db60aab5e441ed7e411a676197bb14c76b8eb`)
 
 ---
 
@@ -113,7 +114,7 @@ All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu
 # Run in Administrator PowerShell:
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\installer\INSTALL_SENTINEL.ps1 -Mode Protect -InstallSysmon
 ```
-Or double-click `TATARUS-AEGIS-Sentinel-1.4.0-x64.msi` for the interactive WiX wizard.
+Or double-click `release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` for the interactive WiX wizard (defaults to safe `Observe` mode; always verify clean logs before switching to `Protect`).
 - Installs binaries to `C:\Program Files\TATARUS AEGIS Sentinel\bin\`
 - Stores config & evidence in `C:\ProgramData\TATARUS AEGIS Sentinel\` (restricted ACL via language-independent SIDs: `SYSTEM` & `Administrators` full access, `Users` read-only)
 - Registers and starts the automatic Windows SCM service `TatarusAegisSentinel`

@@ -13,7 +13,7 @@ namespace sentinel::sensors {
 
 // Decoded strongly-typed Sysmon Operational event
 struct SysmonEvent final {
-    std::uint32_t event_id = 0;         // 1, 3, 5, 7, 8, 10, 25
+    std::uint32_t event_id = 0;         // 1, 3, 5, 7, 8, 10, 11, 12, 13, 14, 22, 23, 25, 26
     std::uint64_t record_id = 0;
     std::uint64_t timestamp_unix_ms = 0;
     std::string process_guid;
@@ -22,6 +22,8 @@ struct SysmonEvent final {
     std::uint32_t parent_process_id = 0;
     std::string parent_image;
     std::string image_loaded;
+    bool signed_flag = false;
+    std::string signature_status;
     std::string source_process_guid;
     std::uint32_t source_process_id = 0;
     std::string source_image;
@@ -29,6 +31,15 @@ struct SysmonEvent final {
     std::uint32_t target_process_id = 0;
     std::string target_image;
     std::string granted_access;
+    std::string call_trace;
+    std::string start_address;
+    std::string start_module;
+    std::string target_filename;
+    std::string target_object;
+    std::string reg_details;
+    std::string event_type;
+    std::string query_name;
+    std::string query_results;
     std::string destination_ip;
     std::uint16_t destination_port = 0;
     std::string protocol;

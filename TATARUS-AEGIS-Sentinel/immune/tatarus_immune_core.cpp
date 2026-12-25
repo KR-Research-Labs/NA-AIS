@@ -20,11 +20,18 @@ double alpha_dt(double dt_sec, double tau_sec) noexcept {
     return std::clamp(-std::expm1(-x), 0.0, 1.0);
 }
 
-ImmuneState state_for_load(double load, bool hard_rule) noexcept {
+ImmuneState state_for_load(double load,
+                             bool hard_rule,
+                             bool has_impact = true,
+                             std::size_t active_domains = 2) noexcept {
     if (hard_rule) return ImmuneState::S4_Containment;
     if (!std::isfinite(load)) return ImmuneState::S1_Orientation;
-    if (load >= 0.80) return ImmuneState::S4_Containment;
-    if (load >= 0.60) return ImmuneState::S3_Defense;
+    // Capability-only repetitions of a single domain MUST NOT escalate past S2_Suspicion.
+    // S3_Defense / S4_Containment require either actual impact/mutation evidence, a hard rule,
+    // or simultaneous multi-domain causal correlation (>=2 active threat domains).
+    const bool escalation_allowed = has_impact || (active_domains >= 2);
+    if (load >= 0.80) return escalation_allowed ? ImmuneState::S4_Containment : ImmuneState::S2_Suspicion;
+    if (load >= 0.60) return escalation_allowed ? ImmuneState::S3_Defense : ImmuneState::S2_Suspicion;
     if (load >= 0.38) return ImmuneState::S2_Suspicion;
     if (load >= 0.16) return ImmuneState::S1_Orientation;
     return ImmuneState::S0_Homeostasis;
@@ -33,7 +40,16 @@ ImmuneState state_for_load(double load, bool hard_rule) noexcept {
 struct ScopedState final {
     double threat_load = 0.0;
     std::uint64_t last_mono_ns = 0;
+    bool has_impact_evidence = false;
     std::array<double, static_cast<std::size_t>(ThreatDomain::Count)> domains{};
+
+    [[nodiscard]] std::size_t active_domain_count(double threshold = 0.35) const noexcept {
+        std::size_t n = 0;
+        for (double d : domains) {
+            if (d >= threshold) ++n;
+        }
+        return n;
+    }
 };
 
 } // namespace
@@ -46,6 +62,7 @@ public:
     std::unordered_map<std::string, ScopedState> process_states;
     std::unordered_map<std::uint32_t, ScopedState> session_states;
     ScopedState network_state;
+    bool global_has_impact = false;
     double global_threat_load = 0.0;
     std::uint64_t last_global_mono_ns = 0;
     ImmuneState state = ImmuneState::S0_Homeostasis;
@@ -102,6 +119,11 @@ public:
             if (sc.domains[i] > max_d) max_d = sc.domains[i];
             sum_d += sc.domains[i];
         }
+        if (ev.is_impact_evidence || ev.hard_rule_match) {
+            sc.has_impact_evidence = true;
+        } else if (dt_sec > tau_sec * 3.0) {
+            sc.has_impact_evidence = false;
+        }
         max_dom_out = max_d;
         mean_dom_out = sum_d / static_cast<double>(sc.domains.size());
         return dt_sec;
@@ -155,6 +177,15 @@ TatarusTelemetry TatarusImmuneCore::process_event(const SensoryEvent& ev) {
         g_sum += impl_->global_domains[i];
     }
     const double g_mean = g_sum / static_cast<double>(impl_->global_domains.size());
+    std::size_t g_active_domains = 0;
+    for (double d : impl_->global_domains) {
+        if (d >= 0.35) ++g_active_domains;
+    }
+    if (ev.is_impact_evidence || ev.hard_rule_match) {
+        impl_->global_has_impact = true;
+    } else if (g_dt > tau_seconds * 3.0) {
+        impl_->global_has_impact = false;
+    }
 
     // 5) Real TATARUS NERVUS autonomic circuit
     double nervus_sym = 0.0, nervus_para = 0.0, nervus_hypo = 0.0;
@@ -217,7 +248,10 @@ TatarusTelemetry TatarusImmuneCore::process_event(const SensoryEvent& ev) {
         0.0, 1.0);
     if (ev.hard_rule_match) impl_->global_threat_load = std::max(impl_->global_threat_load, 0.95);
 
-    impl_->state = state_for_load(impl_->global_threat_load, ev.hard_rule_match);
+    impl_->state = state_for_load(impl_->global_threat_load,
+                                  ev.hard_rule_match,
+                                  impl_->global_has_impact,
+                                  g_active_domains);
     const auto t1 = std::chrono::steady_clock::now();
 
     last_.threat_load = impl_->global_threat_load;
@@ -235,9 +269,18 @@ TatarusTelemetry TatarusImmuneCore::process_event(const SensoryEvent& ev) {
     last_.dale_principle_holds = dale_ok;
     last_.domain_loads = pstate.domains;
     last_.state = impl_->state;
-    last_.process_state = state_for_load(pstate.threat_load, ev.hard_rule_match);
-    last_.session_state = state_for_load(sstate.threat_load, false);
-    last_.network_state = state_for_load(impl_->network_state.threat_load, false);
+    last_.process_state = state_for_load(pstate.threat_load,
+                                         ev.hard_rule_match,
+                                         pstate.has_impact_evidence,
+                                         pstate.active_domain_count());
+    last_.session_state = state_for_load(sstate.threat_load,
+                                         false,
+                                         sstate.has_impact_evidence,
+                                         sstate.active_domain_count());
+    last_.network_state = state_for_load(impl_->network_state.threat_load,
+                                         false,
+                                         impl_->network_state.has_impact_evidence,
+                                         impl_->network_state.active_domain_count());
     last_.last_dt_seconds = dt_sec;
     last_.eval_latency_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     return last_;
@@ -247,11 +290,17 @@ TatarusTelemetry TatarusImmuneCore::tick_homeostasis(double dt_seconds) {
     const double a = alpha_dt(dt_seconds, tau_seconds);
     for (auto& d : impl_->global_domains) d *= (1.0 - a);
     impl_->global_threat_load *= (1.0 - a);
+    if (impl_->global_threat_load < 0.18) impl_->global_has_impact = false;
+    std::size_t g_active_domains = 0;
+    for (double d : impl_->global_domains) {
+        if (d >= 0.35) ++g_active_domains;
+    }
     for (auto& [k, ps] : impl_->process_states) {
         ps.threat_load *= (1.0 - a);
         for (auto& d : ps.domains) d *= (1.0 - a);
+        if (ps.threat_load < 0.18) ps.has_impact_evidence = false;
     }
-    impl_->state = state_for_load(impl_->global_threat_load, false);
+    impl_->state = state_for_load(impl_->global_threat_load, false, impl_->global_has_impact, g_active_domains);
     last_.threat_load = impl_->global_threat_load;
     last_.state = impl_->state;
     return last_;
@@ -277,6 +326,7 @@ void TatarusImmuneCore::reset() noexcept {
     impl_->process_states.clear();
     impl_->session_states.clear();
     impl_->network_state = ScopedState{};
+    impl_->global_has_impact = false;
     impl_->global_threat_load = 0.0;
     impl_->last_global_mono_ns = 0;
     impl_->state = ImmuneState::S0_Homeostasis;

@@ -1,10 +1,10 @@
 # TATARUS AEGIS Sentinel 1.6.0 – Integrated Immunity: Aktuelle Testresultate
 
-**Datum:** 2026-12-24  
+**Datum:** 2026-12-25 (Aktualisierung nach Impact-Gating, allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **System:** Windows 11 x64 (`MSVC`, `C++23`, `/W4 /WX`, 0 Warnungen)  
-**Sentinel-Binary SHA-256 (`sentinel_service.exe`):** `7d5a8faf32c6d99da7398719bbdcc2c696f73d12e265d083ec42cd8538d56798`  
-**GitHub-Commit:** `e673e5f` · **Release:** `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,23 MB`, SHA-256 `6a2497d983a1e894aff3c8f44b7db60aab5e441ed7e411a676197bb14c76b8eb`)  
+**Früherer GitHub-Release-Stand:** `e673e5f` · `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
 
@@ -13,7 +13,7 @@
 | Testsuite | Ergebnis | Wichtige Messwerte |
 |---|---|---|
 | `tatarus_sdk_integration_test.exe` | **`PASS`** | `obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `mind_step=2`, `cortex=LOCAL_ZERO_LLM_SHADOW_READY`, `snapshot_roundtrip=OK` |
-| `sentinel_tests.exe` | **`28 / 28 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)`: `gpu_mean=0.150846`, `cpu_mean=0.150846`, `diff=6.5603e-09` |
+| `sentinel_tests.exe` | **`35 / 35 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)` (`diff=6.5603e-09`) sowie `IMPACT-01`, `IMPACT-02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01` |
 | `sentinel_vi_suite.exe` | **`12 / 12 PASS`** | `100` Restarts / `10.001` Vault-Events, `4×250=1.000` parallel, Transactional Quarantine, PID-Reuse-Schutz |
 | `sentinel_real_e2e.exe` | **`PASS`** | Reale Loopback-TCP-Erfassung → automatische `BlockNetwork`-Entscheidung + Evidence Vault + WAL-Recovery |
 | `sentinel_collector.exe --self-test` | **`PASS`** | `valid_env=1`, `replay_blocked=1`, `bad_hmac_blocked=1` |
@@ -106,3 +106,14 @@ TACMR_Saved=true | SDK_Saved=true | RAM_KB=18744 (18.30 MiB) | ExitCode=0
 - In diesem Einzellauf bestätigte Ubuntu die Transfers von `ATLAS-09` und `ATLAS-10`, während Sentinel dort `0` zugeordnete Datensätze protokollierte.
 - Die verbleibende WSL-Meldung (`Failed to translate G:\TDM-GCC-64\bin`) stammt aus der lokalen PATH-Umgebung und hat keinen Einfluss auf die Testergebnisse.
 - Der 168-Stunden-Langzeittest wurde vereinbarungsgemäß nicht durchgeführt (`NOT_RUN`).
+
+---
+
+## 6. Nachtrag 2026-12-25: Allowlist-freie Kausalanalyse, Safety-Fix & Live-Verifikation
+
+- **Prozessnamen-Allowlist entfernt:** `is_trusted_os_or_av_source(...)` in `sensors/sysmon_bridge.cpp` sowie die `csrss.exe`-Ausnahme bei `EID 8` in `installer/sysmon_sentinel_config.xml` wurden entfernt.
+- **Gerichtete Kausalität & `CallTrace`-Prüfung:** `EID 10`/`EID 8` attributieren an den `source`-Prozess (`target_pid`, `causal_edge`); `UNKNOWN(...)`-Frames in `CallTrace` setzen `unbacked_calltrace=true` und `is_impact_evidence=true`.
+- **Impact- vs. Capability-Gating:** Wiederholte Einzelsignale derselben Domäne deckeln in `immune/tatarus_immune_core.cpp` bei `S2_SUSPICION`; `S3_DEFENSE`/`S4_CONTAINMENT` erfordern Wirkungsnachweis oder ≥ 2 aktive Domänen.
+- **Safety-Fix (`SAFE-01`):** `EID 23/26 FileDelete` werden nicht mehr als `SensorId::Tamper` / `MutationKind::recovery_tamper` an den Ransomware-Detektor übergeben; `EID 26` ist in `sysmon_sentinel_config.xml` standardmäßig aus.
+- **Strukturelle Registry-Präzision (`REG-01`):** Unter `Services\` gelten nur `EID 13 (SetValue)` auf `\ImagePath`, `\ServiceDll`, `\Start`, `\FailureCommand` als Persistenz-Impact – keine `\State\`-, `\Diag\`- oder `Tcpip\Parameters`-`CreateKey`-Events.
+- **Frische Live-Installation (`25.12.2026 06:35`, `Observe`-Modus):** Nur **4** `S3_DEFENSE`-Einträge (`OmenCommandCenterBackground.exe -> Explorer.EXE`, `UnbackedCallTrace` + 4 RWX-Regionen), **`0× S4_CONTAINMENT`**, **`0× CONTAIN_PROCESS`**, **`0×`** Temp-/Registry-Fehlalarme.
