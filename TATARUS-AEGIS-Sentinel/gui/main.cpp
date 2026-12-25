@@ -138,7 +138,7 @@ void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD 
 
 void update_tray_tooltip() {
     if (!g_hwnd) return;
-    std::wstring tip = L"NA-AIS v1.9.4 | " +
+    std::wstring tip = L"NA-AIS v1.9.5 | " +
                        (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
                                         std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
                                       : L"Dienst wird gesucht...");
@@ -155,7 +155,7 @@ void add_tray_icon(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = kTrayMsg;
     g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
-    wcscpy_s(g_nid.szTip, L"NA-AIS v1.9.4 — Neurobiologically Inspired Adaptive Artificial Immune System");
+    wcscpy_s(g_nid.szTip, L"NA-AIS v1.9.5 — Neurobiologically Inspired Adaptive Artificial Immune System");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -623,7 +623,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, f_head);
     SetTextColor(hdc, RGB(230, 237, 243));
-    const wchar_t* hdr = L"NA-AIS  v1.9.4 — Neurobiologically Inspired Adaptive Artificial Immune System";
+    const wchar_t* hdr = L"NA-AIS  v1.9.5 — Neurobiologically Inspired Adaptive Artificial Immune System";
     TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
 
     SelectObject(hdc, f_body);
@@ -1021,7 +1021,7 @@ void open_findings_dialog(HWND parent) {
     }
     g_findings_hwnd = CreateWindowW(
         L"NaAisFindingsWnd",
-        L"NA-AIS v1.9.4 — Funde, Freigaben, Quarantäne & Policy",
+        L"NA-AIS v1.9.5 — Funde, Freigaben, Quarantäne & Policy",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
         CW_USEDEFAULT, CW_USEDEFAULT, 836, 446,
         parent, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -1119,7 +1119,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
 
     g_hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"NA-AIS v1.9.4 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
+        L"NA-AIS v1.9.5 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
         WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
         nullptr, nullptr, hInst, nullptr);
