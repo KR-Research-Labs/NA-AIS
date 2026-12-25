@@ -645,6 +645,7 @@ int main(int argc, char* argv[]) {
         std::uint64_t tick = 0;
         std::uint64_t vault_write_errors = 0;
         std::uint64_t checkpoint_errors = 0;
+        std::uint64_t last_collector_ok_ms = 0;
 
         while (active_flag.load() && g_running.load()) {
             if (std::filesystem::exists(stop_file)) {
@@ -761,7 +762,10 @@ int main(int argc, char* argv[]) {
                 }
                 const auto rec = vault.append(ev.timestamp_unix_ms, sentinel::to_string(assessment.kind), payload.str(), ev.received_unix_ms);
                 if (rec.sequence > 0) {
-                    collector_online = forward_authenticated_envelope(rec, key_mgr.active_key());
+                    if (forward_authenticated_envelope(rec, key_mgr.active_key())) {
+                        collector_online = true;
+                        last_collector_ok_ms = static_cast<std::uint64_t>(GetTickCount64());
+                    }
                 } else {
                     ++vault_write_errors;
                     std::cerr << "[INTEGRITY_ALARM] Evidence Vault append FAILED at tick " << tick << std::endl;
@@ -783,7 +787,10 @@ int main(int argc, char* argv[]) {
                         ";conns=" + std::to_string(snap.connections.size()) +
                         ";devices=" + std::to_string(snap.devices.size()));
                 if (rec.sequence > 0) {
-                    collector_online = forward_authenticated_envelope(rec, key_mgr.active_key());
+                    if (forward_authenticated_envelope(rec, key_mgr.active_key())) {
+                        collector_online = true;
+                        last_collector_ok_ms = static_cast<std::uint64_t>(GetTickCount64());
+                    }
                 } else {
                     ++vault_write_errors;
                     std::cerr << "[INTEGRITY_ALARM] Heartbeat vault append FAILED at tick " << tick << std::endl;
@@ -804,7 +811,15 @@ int main(int argc, char* argv[]) {
             }
 
             if (!collector_online) {
-                collector_online = (WaitNamedPipeW(L"\\\\.\\pipe\\NaAisCollector", 0) != FALSE);
+                const auto check_ms = static_cast<std::uint64_t>(GetTickCount64());
+                if (WaitNamedPipeW(L"\\\\.\\pipe\\NaAisCollector", 50) != FALSE) {
+                    collector_online = true;
+                    last_collector_ok_ms = check_ms;
+                } else if (last_collector_ok_ms > 0 && check_ms >= last_collector_ok_ms &&
+                           (check_ms - last_collector_ok_ms) <= 5000) {
+                    // Grace window avoids false offline flaps when the pipe instance is briefly busy.
+                    collector_online = true;
+                }
             }
 
             if (tick == 1 || (tick % 40 == 0)) {
