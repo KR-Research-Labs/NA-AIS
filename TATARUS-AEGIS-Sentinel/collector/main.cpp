@@ -275,7 +275,10 @@ int main(int argc, char* argv[]) {
     }
 
     if (self_test) {
-        std::filesystem::create_directories(g_out_dir);
+        const auto self_test_dir = (g_runtime_dir.empty() && g_out_dir == "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\collector")
+            ? (std::filesystem::temp_directory_path() / "na_ais_collector_selftest")
+            : g_out_dir;
+        std::filesystem::create_directories(self_test_dir);
         const auto key = sentinel::forensics::EvidenceVault::generate_key();
         sentinel::forensics::EvidenceVault collector_vault(key);
 
@@ -297,7 +300,7 @@ int main(int argc, char* argv[]) {
 
         (void)collector_vault.append(sentinel::clock::now_unix_ms(), "COLLECTOR_SELF_TEST", "auth=ok;replay_rejected=true;hmac_verified=true");
         const auto v = collector_vault.verify_all();
-        const bool saved = collector_vault.save_jsonl(g_out_dir / "collector_selftest.jsonl");
+        const bool saved = collector_vault.save_jsonl(self_test_dir / "collector_selftest.jsonl");
         const bool all_ok = ok1 && !ok2 && !ok3 && v.valid && saved;
         std::cout << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
                   << "] self-test=" << (all_ok ? "PASS" : "FAIL")
