@@ -335,7 +335,7 @@ bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
 
     HANDLE pipe = CreateFileW(
         L"\\\\.\\pipe\\NaAisCollector",
-        GENERIC_WRITE,
+        GENERIC_READ | GENERIC_WRITE,
         0,
         nullptr,
         OPEN_EXISTING,
@@ -346,8 +346,29 @@ bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
     }
     DWORD written = 0;
     const BOOL ok = WriteFile(pipe, envelope.data(), static_cast<DWORD>(envelope.size()), &written, nullptr);
+    if (!ok || written != envelope.size()) {
+        CloseHandle(pipe);
+        return false;
+    }
+    // Wait for authenticated durable commit ACK from NaAisCollector!
+    char ack_buf[512]{};
+    DWORD ack_read = 0;
+    const BOOL rok = ReadFile(pipe, ack_buf, sizeof(ack_buf) - 1, &ack_read, nullptr);
     CloseHandle(pipe);
-    return ok != FALSE && written == envelope.size();
+    if (!rok || ack_read == 0) {
+        return false;
+    }
+    std::string ack_line(ack_buf, ack_read);
+    while (!ack_line.empty() && (ack_line.back() == '\n' || ack_line.back() == '\r')) ack_line.pop_back();
+    const std::string expected_body = "ACK|" + std::to_string(rec.sequence) + "|OK";
+    sentinel::Sha256Digest expected_mac{};
+    if (!sentinel::crypto::hmac_sha256(
+            key,
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(expected_body.data()), expected_body.size()),
+            expected_mac)) {
+        return false;
+    }
+    return ack_line == (expected_body + "|" + sentinel::crypto::to_hex(expected_mac));
 }
 
 } // namespace
@@ -772,7 +793,10 @@ int main(int argc, char* argv[]) {
             }
 
             if (req.action == sentinel::ipc::ControlAction::Restore) {
-                const auto rr = enforcer.restore_file(req.process_name, true);
+                const bool policy_allows_restore =
+                    q_manifest_ok &&
+                    (engine.gate().mode() != sentinel::OperatingMode::Containment);
+                const auto rr = enforcer.restore_file(req.process_name, policy_allows_restore);
                 resp.ok = (rr.outcome == sentinel::EnforcementOutcome::Succeeded);
                 resp.detail = rr.detail.empty() ? (resp.ok ? "Datei wiederhergestellt" : "Restore fehlgeschlagen") : rr.detail;
                 audit_ui(resp.ok ? "RESTORE" : "RESTORE_FAILED", resp.detail);

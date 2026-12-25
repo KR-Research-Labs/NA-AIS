@@ -166,8 +166,8 @@ int run_collector_loop() {
     while (g_running.load()) {
         HANDLE pipe = CreateNamedPipeW(
             L"\\\\.\\pipe\\NaAisCollector",
-            PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             4,
             4096,
             4096,
@@ -217,16 +217,53 @@ int run_collector_loop() {
                 const std::string envelope(buf, bytes_read);
                 std::string reason;
                 if (verify_envelope(envelope, key, last_seq, reason)) {
-                    ++accepted;
                     const auto rec = collector_vault.append(
                         sentinel::clock::now_unix_ms(), "VERIFIED_ENVELOPE", envelope);
-                    (void)sentinel::forensics::EvidenceVault::append_jsonl_line(log_path, rec);
-                    std::ofstream sout(seq_path, std::ios::trunc);
-                    sout << last_seq;
+                    const bool log_ok = sentinel::forensics::EvidenceVault::append_jsonl_line(log_path, rec);
+                    bool seq_ok = false;
+                    {
+                        const auto tmp_seq = seq_path.string() + ".tmp";
+                        HANDLE sh = CreateFileW(
+                            std::filesystem::path(tmp_seq).c_str(),
+                            GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+                        if (sh != INVALID_HANDLE_VALUE) {
+                            const std::string sdata = std::to_string(last_seq) + "\n";
+                            DWORD sw = 0;
+                            const BOOL wok = WriteFile(sh, sdata.data(), static_cast<DWORD>(sdata.size()), &sw, nullptr);
+                            const BOOL fok = wok ? FlushFileBuffers(sh) : FALSE;
+                            CloseHandle(sh);
+                            if (wok && fok && sw == sdata.size()) {
+                                seq_ok = MoveFileExW(std::filesystem::path(tmp_seq).c_str(),
+                                                     seq_path.c_str(),
+                                                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+                            }
+                        }
+                    }
+                    std::string ack;
+                    if (log_ok && seq_ok) {
+                        ++accepted;
+                        const std::string abody = "ACK|" + std::to_string(last_seq) + "|OK";
+                        sentinel::Sha256Digest amac{};
+                        (void)sentinel::crypto::hmac_sha256(
+                            key,
+                            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(abody.data()), abody.size()),
+                            amac);
+                        ack = abody + "|" + sentinel::crypto::to_hex(amac) + "\n";
+                    } else {
+                        ack = "ERR|" + std::to_string(last_seq) + "|PERSIST_FAILED\n";
+                    }
+                    DWORD aw = 0;
+                    WriteFile(pipe, ack.data(), static_cast<DWORD>(ack.size()), &aw, nullptr);
+                    FlushFileBuffers(pipe);
                 } else {
                     ++rejected;
                     std::ofstream rout(rej_path, std::ios::app);
                     rout << sentinel::clock::now_unix_ms() << "|" << reason << "|" << envelope << "\n";
+                    const std::string nack = "ERR|0|" + reason + "\n";
+                    DWORD nw = 0;
+                    WriteFile(pipe, nack.data(), static_cast<DWORD>(nack.size()), &nw, nullptr);
+                    FlushFileBuffers(pipe);
                 }
             }
             DisconnectNamedPipe(pipe);

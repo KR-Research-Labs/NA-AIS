@@ -17,6 +17,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: KR-Research-Labs/TATARUS-Research
+          ref: 399f7ceae98c94a5b98337b4cf2cf74923813c36
           path: deps/TATARUS-Research
 
       - name: Configure CMake (x64)
@@ -42,3 +43,21 @@ jobs:
       - name: Run collector self-test
         working-directory: TATARUS-AEGIS-Sentinel
         run: .\build\Release\na_ais_collector.exe --self-test
+
+      - name: Run watchdog crash test
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: .\build\Release\na_ais_watchdog_crash_test.exe
+
+      - name: Run TATARUS SDK integration test
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: .\build\Release\tatarus_sdk_integration_test.exe
+
+      - name: Upload CI metadata artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: na-ais-ci-metadata
+          path: |
+            VALIDATION/DEPENDENCY_LOCK.json
+            TATARUS-AEGIS-Sentinel/NA-AIS_v1.9.3-Testresultate.md
+          if-no-files-found: ignore

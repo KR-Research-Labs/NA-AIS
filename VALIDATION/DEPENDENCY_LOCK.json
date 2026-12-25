@@ -1,0 +1,26 @@
+{
+  "product": "NA-AIS",
+  "version": "1.9.3",
+  "generated_utc": "2026-12-25T19:23:51.6427377Z",
+  "dependencies": [
+    {
+      "name": "TATARUS-Research",
+      "source": "https://github.com/KR-Research-Labs/TATARUS-Research",
+      "pinned_commit_sha": "399f7ceae98c94a5b98337b4cf2cf74923813c36",
+      "license": "GPL-3.0",
+      "integration": "GitHub Actions pinned checkout (deps/TATARUS-Research)"
+    },
+    {
+      "name": "AI-Shield",
+      "source": "Vendored minimal core (deps/AI-Shield)",
+      "license": "Apache-2.0",
+      "sha256_cpp_count": 10
+    },
+    {
+      "name": "OpenCL Headers",
+      "source": "Vendored Khronos OpenCL .h headers (deps/OpenCL/CL)",
+      "license": "Apache-2.0",
+      "headers_only": true
+    }
+  ]
+}

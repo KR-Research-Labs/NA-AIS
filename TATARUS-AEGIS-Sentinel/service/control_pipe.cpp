@@ -104,12 +104,7 @@ bool parse_control_request(const std::string& raw_line,
     const std::string act = parts[0];
     if (act == "PING") {
         out.action = ControlAction::Ping;
-        if (out.action == ControlAction::Resume && out.pid == 0) {
-        if (err_out) *err_out = "Valid PID required for RESUME";
-        return false;
-    }
-
-    return true;
+        return true;
     }
     if (parts.size() < 6) {
         if (err_out) *err_out = "Expected 6 pipe-separated fields";
@@ -209,20 +204,22 @@ void ControlPipeServer::run_loop() {
         SECURITY_ATTRIBUTES sa{};
         sa.nLength = sizeof(sa);
         sa.bInheritHandle = FALSE;
-        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 kControlPipeSddl, SDDL_REVISION_1, &sd, nullptr)) {
-            sa.lpSecurityDescriptor = sd;
+            Sleep(500);
+            continue; // Fail-closed: never fall back to a default security descriptor
         }
+        sa.lpSecurityDescriptor = sd;
 
         HANDLE pipe = CreateNamedPipeW(
             kControlPipeName,
             PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             4,
             4096,
             4096,
             1000,
-            sd ? &sa : nullptr);
+            &sa);
 
         if (sd) {
             LocalFree(sd);

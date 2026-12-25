@@ -204,7 +204,7 @@ VaultOpenStatus EvidenceVault::open_persistent(const std::filesystem::path& vaul
         return VaultOpenStatus::OpenedNew;
     }
 
-    verify_out = verify_jsonl_with_keys(vault_path, keys);
+    verify_out = verify_segment_chain_with_keys(vault_path, keys);
     if (!verify_out.valid) {
         // CRITICAL: preserve existing evidence file untouched and lock vault against silent overwrite!
         recovery_locked_ = true;
@@ -253,6 +253,12 @@ VaultOpenStatus EvidenceVault::open_persistent(const std::filesystem::path& vaul
             verify_out.first_error = "Rollback/truncation detected: vault seq " +
                                      std::to_string(verify_out.last_sequence) +
                                      " < checkpoint seq " + std::to_string(cp.sequence);
+            recovery_locked_ = true;
+            return VaultOpenStatus::CorruptedPreserved;
+        }
+        if (verify_out.last_sequence == cp.sequence && verify_out.last_hash_hex != cp.head_hash_hex) {
+            verify_out.valid = false;
+            verify_out.first_error = "Checkpoint head hash mismatch at seq " + std::to_string(cp.sequence);
             recovery_locked_ = true;
             return VaultOpenStatus::CorruptedPreserved;
         }
@@ -934,6 +940,15 @@ std::string parse_anchor_field(const std::string& payload, const std::string& ke
     return (end == std::string::npos) ? payload.substr(start) : payload.substr(start, end - start);
 }
 
+bool is_safe_segment_filename(const std::string& name) noexcept {
+    if (name.empty() || name.size() > 240) return false;
+    if (name.find("..") != std::string::npos) return false;
+    for (unsigned char ch : name) {
+        if (ch == '/' || ch == '\\' || ch == ':' || ch < 0x20 || ch == 0x7f) return false;
+    }
+    return true;
+}
+
 bool read_first_record(const std::filesystem::path& path,
                        std::string& event_type_out,
                        std::string& payload_out,
@@ -1020,11 +1035,22 @@ VaultVerifyResult EvidenceVault::verify_segment_chain(const std::filesystem::pat
                 total.first_error = "MALFORMED_ROTATION_ANCHOR in " + current.filename().string();
                 break;
             }
+            if (!is_safe_segment_filename(prev_seg)) {
+                total.valid = false;
+                total.first_error = "UNSAFE_ARCHIVE_NAME in " + current.filename().string();
+                break;
+            }
             try {
                 expected_last_seq = std::stoull(prev_seq_s);
             } catch (...) {
                 total.valid = false;
                 total.first_error = "INVALID_PREV_SEQ in rotation anchor of " + current.filename().string();
+                break;
+            }
+            if (fseq != expected_last_seq + 1 || fprev != prev_head_s) {
+                total.valid = false;
+                ++total.hash_mismatches;
+                total.first_error = "ANCHOR_SELF_MISMATCH in " + current.filename().string();
                 break;
             }
             expected_last_hash = prev_head_s;
@@ -1104,11 +1130,22 @@ VaultVerifyResult EvidenceVault::verify_segment_chain_with_keys(const std::files
                 total.first_error = "MALFORMED_ROTATION_ANCHOR in " + current.filename().string();
                 break;
             }
+            if (!is_safe_segment_filename(prev_seg)) {
+                total.valid = false;
+                total.first_error = "UNSAFE_ARCHIVE_NAME in " + current.filename().string();
+                break;
+            }
             try {
                 expected_last_seq = std::stoull(prev_seq_s);
             } catch (...) {
                 total.valid = false;
                 total.first_error = "INVALID_PREV_SEQ in rotation anchor of " + current.filename().string();
+                break;
+            }
+            if (fseq != expected_last_seq + 1 || fprev != prev_head_s) {
+                total.valid = false;
+                ++total.hash_mismatches;
+                total.first_error = "ANCHOR_SELF_MISMATCH in " + current.filename().string();
                 break;
             }
             expected_last_hash = prev_head_s;

@@ -928,6 +928,76 @@ int main() {
         sentinel::config::NetworkPolicy rb_pol;
         const bool rb_failclosed = !sentinel::config::load_signed_network_policy(p_json, p_sig, p_tr, p_rb, rb_pol, true);
         check(rb_failclosed, "POL-01", "ECDSA anti-rollback fails closed on corrupted version state file");
+
+        // VAULT-01: open_persistent catches missing archived predecessor segment at service startup
+        sentinel::forensics::EvidenceVault start_chk(rot_km.active_key(), rot_km.active_generation());
+        sentinel::forensics::VaultVerifyResult start_vr{};
+        const auto start_st = start_chk.open_persistent(rv_path, rot_km, start_vr);
+        check(start_st == sentinel::forensics::VaultOpenStatus::CorruptedPreserved &&
+              start_vr.first_error.find("MISSING_PREV_SEGMENT") != std::string::npos,
+              "VAULT-01", "open_persistent rejects rotated vault with missing archived segment");
+
+        // VAULT-02: Checkpoint head-hash mismatch at exact same sequence fails closed
+        const auto cp_mm_dir = al_dir / "cp_hash_mm";
+        std::filesystem::create_directories(cp_mm_dir);
+        const auto cm_vault_path = cp_mm_dir / "vault.jsonl";
+        {
+            sentinel::forensics::EvidenceVault cm_v(rot_km.active_key(), rot_km.active_generation());
+            sentinel::forensics::VaultVerifyResult cm_vr{};
+            (void)cm_v.open_persistent(cm_vault_path, rot_km, cm_vr);
+            (void)cm_v.append(1798200001000ULL, "CP_MM_TEST", "ok=1");
+            (void)cm_v.create_and_save_checkpoint();
+        }
+        {
+            const auto cp_file = std::filesystem::path(cm_vault_path.wstring() + L".checkpoint");
+            std::string cp_txt;
+            { std::ifstream in(cp_file, std::ios::binary); cp_txt.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); }
+            // Flip head hash with valid re-HMAC? Even tampering head triggers invalid checkpoint fail-closed.
+            const auto hpos = cp_txt.find("\"head\":\"");
+            if (hpos != std::string::npos && hpos + 9 < cp_txt.size()) cp_txt[hpos + 8] = (cp_txt[hpos + 8] == '0') ? '1' : '0';
+            std::ofstream out(cp_file, std::ios::binary | std::ios::trunc);
+            out << cp_txt;
+        }
+        {
+            sentinel::forensics::EvidenceVault cm_v2(rot_km.active_key(), rot_km.active_generation());
+            sentinel::forensics::VaultVerifyResult cm_vr2{};
+            const auto st2 = cm_v2.open_persistent(cm_vault_path, rot_km, cm_vr2);
+            check(st2 == sentinel::forensics::VaultOpenStatus::CorruptedPreserved,
+                  "VAULT-02", "Tampered checkpoint head hash locks vault into CorruptedPreserved");
+        }
+
+        // VAULT-03: Unsafe traversal prev_segment in VAULT_ROTATION_ANCHOR rejected as UNSAFE_ARCHIVE_NAME
+        const auto trav_dir = al_dir / "trav_vault";
+        std::filesystem::create_directories(trav_dir);
+        const auto tv_path = trav_dir / "vault.jsonl";
+        {
+            sentinel::forensics::EvidenceVault tv(rot_km.active_key(), rot_km.active_generation());
+            sentinel::forensics::VaultVerifyResult tvr{};
+            (void)tv.open_persistent(tv_path, rot_km, tvr);
+            (void)tv.append(1798200002000ULL, "VAULT_ROTATION_ANCHOR",
+                "prev_segment=../escape.jsonl;prev_seq=0;prev_head=0000000000000000000000000000000000000000000000000000000000000000;rotation=1");
+        }
+        const auto trav_res = sentinel::forensics::EvidenceVault::verify_segment_chain_with_keys(tv_path, rot_km);
+        check(!trav_res.valid && trav_res.first_error.find("UNSAFE_ARCHIVE_NAME") != std::string::npos,
+              "VAULT-03", "Rotation anchor path traversal rejected as UNSAFE_ARCHIVE_NAME");
+
+        // REST-01: Explicit policy_allows_restore=false denies restore cleanly
+        const auto rest_target = al_dir / "rest_policy.bin";
+        { std::ofstream out(rest_target, std::ios::binary | std::ios::trunc); out << "restore-policy-bytes"; }
+        sentinel::enforcement::EnforcementEngine rp_enf(al_dir / "rp_qtn", al_key);
+        const auto rq = rp_enf.quarantine_file(rest_target, "TEST", 2);
+        const auto rd = rp_enf.restore_file(rq.quarantine_id, false);
+        check(rq.outcome == sentinel::EnforcementOutcome::Succeeded &&
+              rd.outcome == sentinel::EnforcementOutcome::BlockedBySafetyGuard &&
+              !std::filesystem::exists(rest_target),
+              "REST-01", "restore_file enforces explicit policy_allows_restore=false");
+
+        // IPC-05: ControlPipe PING succeeds and RESUME rejects pid=0
+        const bool ping_ok = sentinel::ipc::parse_control_request("PING", req, &perr) &&
+                             req.action == sentinel::ipc::ControlAction::Ping;
+        const bool resume_zero_bad = !sentinel::ipc::parse_control_request(
+            "RESUME|0|0|" + valid_sha + "|App.exe|" + sample_path, req, &perr);
+        check(ping_ok && resume_zero_bad, "IPC-05", "ControlPipe handles PING cleanly and rejects RESUME with pid=0");
     }
 
     // Clean up test_tmp

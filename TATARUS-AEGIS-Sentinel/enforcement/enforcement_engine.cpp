@@ -532,7 +532,11 @@ EnforcementResult EnforcementEngine::quarantine_file(const std::filesystem::path
             std::vector<std::uint8_t> buf(65536);
             DWORD nread = 0;
             bool read_ok = true;
-            while (ReadFile(fh, buf.data(), static_cast<DWORD>(buf.size()), &nread, nullptr)) {
+            while (true) {
+                if (!ReadFile(fh, buf.data(), static_cast<DWORD>(buf.size()), &nread, nullptr)) {
+                    read_ok = false; // Distinguish real I/O error from EOF (TRUE + nread==0)
+                    break;
+                }
                 if (nread == 0) break;
                 if (BCryptHashData(hHash, buf.data(), nread, 0) != 0) { read_ok = false; break; }
             }
@@ -592,19 +596,19 @@ EnforcementResult EnforcementEngine::quarantine_file(const std::filesystem::path
         BOOL moved = SetFileInformationByHandle(fh, FileRenameInfo, rinfo, static_cast<DWORD>(rbuf.size()));
         DWORD move_err = moved ? 0 : GetLastError();
         CloseHandle(fh);
-        if (!moved && move_err == ERROR_NOT_SAME_DEVICE) {
-            moved = MoveFileExW(path.c_str(), stored.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH);
-            move_err = moved ? 0 : GetLastError();
-        }
         if (!moved) {
             (void)append_wal_durable_locked("ABORTED", qid, path.string(), stored.string(), hex);
             res.win32_error = move_err;
             res.executed_action = PolicyAction::Alert;
-            res.action_state = ActionState::Failed;
+            res.action_state = (move_err == ERROR_NOT_SAME_DEVICE) ? ActionState::NotSupported : ActionState::Failed;
             res.outcome = (move_err == ERROR_ACCESS_DENIED)
                               ? EnforcementOutcome::FailedAccessDenied
-                              : EnforcementOutcome::FailedOsError;
-            res.detail = "Handle-bound quarantine move failed with Win32 error " + std::to_string(move_err);
+                              : (move_err == ERROR_NOT_SAME_DEVICE)
+                                    ? EnforcementOutcome::BlockedBySafetyGuard
+                                    : EnforcementOutcome::FailedOsError;
+            res.detail = (move_err == ERROR_NOT_SAME_DEVICE)
+                ? "CROSS_VOLUME_NOT_SUPPORTED: Refused unlocked path fallback; source file preserved"
+                : ("Handle-bound quarantine move failed with Win32 error " + std::to_string(move_err));
             return res;
         }
 
@@ -712,6 +716,15 @@ EnforcementResult EnforcementEngine::restore_file(const std::string& quarantine_
         res.action_state = ActionState::Failed;
         res.outcome = EnforcementOutcome::FailedOsError;
         res.detail = "Quarantined file integrity check FAILED before restore; entry preserved";
+        return res;
+    }
+
+    // Write-ahead RESTORE_INTENT durably before moving file back
+    if (!append_wal_durable_locked("RESTORE_INTENT", quarantine_id,
+                                   entry.original_path.string(), entry.stored_path.string(), entry.sha256_hex)) {
+        res.action_state = ActionState::Failed;
+        res.outcome = EnforcementOutcome::FailedOsError;
+        res.detail = "WAL RESTORE_INTENT flush failed; aborted safely";
         return res;
     }
 
