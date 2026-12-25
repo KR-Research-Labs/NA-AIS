@@ -109,7 +109,7 @@ int main() {
         const auto v_ok = vault.verify_all();
         check(v_ok.valid && v_ok.records_checked == 5, "SENT-A08a", "Evidence Vault intact chain verifies");
 
-        const auto tmp_dir = std::filesystem::path("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp");
+        const auto tmp_dir = std::filesystem::temp_directory_path() / "na_ais_test_tmp";
         std::filesystem::create_directories(tmp_dir);
         const auto log_path = tmp_dir / "vault_tamper_test.jsonl";
         (void)vault.save_jsonl(log_path);
@@ -151,7 +151,7 @@ int main() {
         check(q_rev.knowledge_state == "DISPROVEN", "SENT-A09c", "TACMR trust revocation sets DISPROVEN");
 
         const auto key = sentinel::forensics::EvidenceVault::generate_key();
-        const auto snap_path = std::filesystem::path("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\tacmr_snap.txt");
+        const auto snap_path = std::filesystem::temp_directory_path() / "na_ais_test_tmp" / "tacmr_snap.txt";
         const bool saved = mem.save_authenticated(snap_path, key);
         check(saved && mem.load_authenticated(snap_path, key), "SENT-A09d", "TACMR authenticated snapshot saves and reloads");
 
@@ -212,7 +212,7 @@ int main() {
     // v1.1.0: Windows DPAPI key protection + EnforcementEngine safety guard
     {
         const auto raw_key = sentinel::forensics::EvidenceVault::generate_key();
-        const auto dpapi_path = std::filesystem::path("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\test.key.dpapi");
+        const auto dpapi_path = std::filesystem::temp_directory_path() / "na_ais_test_tmp" / "test.key.dpapi";
         const bool saved = sentinel::crypto::save_dpapi_key(dpapi_path, raw_key);
         std::vector<std::uint8_t> loaded_key;
         const bool loaded = sentinel::crypto::load_dpapi_key(dpapi_path, loaded_key);
@@ -239,7 +239,7 @@ int main() {
     {
         sentinel::config::NetworkPolicy np;
         const bool ok = sentinel::config::load_network_policy(
-            "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\config\\network_policy.json", np);
+            (std::filesystem::exists("config/network_policy.json") ? "config/network_policy.json" : "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\config\\network_policy.json"), np);
         check(ok && np.blocked_ports.count(4444) == 1 && np.blocked_ports.count(443) == 0,
               "NETPOL-01", "Persistent network_policy.json loads C2 ports and preserves HTTPS/443");
 
@@ -484,7 +484,7 @@ int main() {
 
     // VAULT-CP-01: Zeroed checkpoint recovery from intact vault vs. tampered vault rejection
     {
-        const auto cp_dir = std::filesystem::path("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\cp_test");
+        const auto cp_dir = std::filesystem::temp_directory_path() / "na_ais_test_tmp" / "cp_test";
         std::filesystem::create_directories(cp_dir / "keys");
         std::string kerr;
         sentinel::crypto::KeyManager km(cp_dir / "keys", sentinel::crypto::KeyScope::Test);
@@ -586,7 +586,7 @@ int main() {
 
     // POLICY-AUTH-01: Mandatory HMAC policy authentication fails closed when unsigned
     {
-        const std::filesystem::path dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\policy_auth";
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "na_ais_test_tmp" / "policy_auth";
         std::filesystem::create_directories(dir);
         const auto pol_path = dir / "network_policy.json";
         const std::string body = "{\"schema_version\":\"1.6.0\",\"blocked_ports\":[4444],\"blocked_ips\":[]}";
@@ -615,7 +615,7 @@ int main() {
 
     // WATCHDOG-LEDGER-01: suspend_process writes HMAC-authenticated suspended_ledger.tsv and resume clears it
     {
-        const std::filesystem::path qdir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\wd_ledger";
+        const std::filesystem::path qdir = std::filesystem::temp_directory_path() / "na_ais_test_tmp" / "wd_ledger";
         std::filesystem::create_directories(qdir);
         sentinel::enforcement::EnforcementEngine enf(qdir);
         STARTUPINFOW si{};
@@ -664,7 +664,7 @@ int main() {
 
     // ECDSA-01..10: Native Windows CNG ECDSA P-256 policy trust separation, anti-rollback & key rotation
     {
-        const std::filesystem::path dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\ecdsa_policy";
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "na_ais_test_tmp" / "ecdsa_policy";
         std::filesystem::create_directories(dir);
         const auto pol_path = dir / "network_policy.json";
         const auto sig_path = dir / "network_policy.json.sig";
@@ -753,7 +753,7 @@ int main() {
 
     // ALLOW-01..03 & IPC-01..02: Persistent UI allowlist & Admin Control Pipe hardening
     {
-        const std::filesystem::path al_dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\allowlist";
+        const std::filesystem::path al_dir = std::filesystem::temp_directory_path() / "na_ais_test_tmp" / "allowlist";
         std::filesystem::create_directories(al_dir);
         const auto al_path = al_dir / "ui_allowlist.json";
         const std::vector<std::uint8_t> al_key(32, 0x42);
@@ -932,7 +932,7 @@ int main() {
 
     // Clean up test_tmp
     std::error_code ec;
-    std::filesystem::remove_all("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp", ec);
+    std::filesystem::remove_all(std::filesystem::temp_directory_path() / "na_ais_test_tmp", ec);
 
     std::cout << "=== Summary: PASS=" << g_pass << " FAIL=" << g_fail << " ===\n";
     return g_fail == 0 ? 0 : 1;

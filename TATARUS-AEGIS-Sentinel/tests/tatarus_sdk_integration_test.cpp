@@ -60,7 +60,7 @@ int main() {
     require(st1.rest_ticks == 16, "rest_ticks == 16");
     require(st1.working_memory_items >= 1, "working_memory_items >= 1");
 
-    const std::filesystem::path snap_dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\build\\sdk_adapter_test_snap";
+    const std::filesystem::path snap_dir = std::filesystem::temp_directory_path() / "sdk_adapter_test_snap";
     std::filesystem::remove_all(snap_dir);
     require(adapter.save_state(snap_dir), "save_state");
 
