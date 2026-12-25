@@ -622,11 +622,33 @@ int main(int argc, char* argv[]) {
                     tatarus_sdk.record_validated_outcome(ev, false, "AUTHORIZED_POLICY_CONTEXT");
                 }
 
+                auto sanitize_kv = [](std::string_view s, std::size_t max_len) {
+                    std::string out;
+                    out.reserve(std::min(s.size(), max_len));
+                    for (char ch : s) {
+                        if (out.size() >= max_len) break;
+                        if (ch == ';' || ch == '\r' || ch == '\n' || ch == '=') out.push_back('_');
+                        else out.push_back(ch);
+                    }
+                    return out;
+                };
                 std::ostringstream payload;
                 payload << "sensor=" << sentinel::to_string(ev.sensor)
                         << ";pid=" << ev.pid
                         << ";ct=" << ev.creation_time_ft
-                        << ";trust=" << sentinel::to_string(ev.trust_status)
+                        << ";proc=" << sanitize_kv(ev.process_name, 128);
+                if (!ev.image_path.empty()) {
+                    payload << ";path=" << sanitize_kv(ev.image_path, 260);
+                }
+                if (!ev.sha256_hex.empty()) {
+                    payload << ";sha256=" << sanitize_kv(ev.sha256_hex, 64);
+                }
+                if (ev.net_endpoint.valid) {
+                    payload << ";ep=" << sanitize_kv(ev.net_endpoint.protocol, 8)
+                            << ":" << sanitize_kv(ev.net_endpoint.remote_ip, 64)
+                            << ":" << ev.net_endpoint.remote_port;
+                }
+                payload << ";trust=" << sentinel::to_string(ev.trust_status)
                         << ";state=" << sentinel::to_string(assessment.immune_state)
                         << ";pstate=" << sentinel::to_string(assessment.process_immune_state)
                         << ";risk=" << assessment.combined_risk_score
@@ -634,6 +656,9 @@ int main(int argc, char* argv[]) {
                         << ";exec=" << sentinel::to_string(assessment.executed_action)
                         << ";astate=" << sentinel::to_string(assessment.action_state)
                         << ";outcome=" << sentinel::to_string(assessment.enforcement_outcome);
+                if (!ev.detail.empty()) {
+                    payload << ";detail=" << sanitize_kv(ev.detail, 160);
+                }
                 const auto rec = vault.append(ev.timestamp_unix_ms, sentinel::to_string(assessment.kind), payload.str(), ev.received_unix_ms);
                 if (rec.sequence > 0) {
                     collector_online = forward_authenticated_envelope(rec, key_mgr.active_key());
