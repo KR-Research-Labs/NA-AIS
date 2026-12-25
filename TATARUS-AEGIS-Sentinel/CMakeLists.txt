@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NaAis VERSION 1.8.0 LANGUAGES C CXX)
+project(NaAis VERSION 1.8.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -121,7 +121,7 @@ if(MSVC)
 endif()
 
 add_executable(na_ais_gui WIN32 gui/main.cpp)
-target_link_libraries(na_ais_gui PRIVATE user32 gdi32 shell32)
+target_link_libraries(na_ais_gui PRIVATE user32 gdi32 shell32 psapi)
 target_compile_definitions(na_ais_gui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 if(MSVC)
     target_compile_options(na_ais_gui PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)

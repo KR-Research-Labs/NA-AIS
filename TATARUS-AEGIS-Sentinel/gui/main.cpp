@@ -8,12 +8,16 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -54,6 +58,7 @@ struct LiveView final {
     std::string mycelia_backend = "Unavailable";
     std::string tick = "0";
     std::string ram_kb = "0";
+    std::string total_summary = "--";
     std::string threat_load = "0.0000";
     std::string process_threat_load = "0.0000";
     std::string neural_rate = "0.0000";
@@ -120,7 +125,7 @@ void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD 
 
 void update_tray_tooltip() {
     if (!g_hwnd) return;
-    std::wstring tip = L"NA-AIS v1.8.0 | " +
+    std::wstring tip = L"NA-AIS v1.8.1 | " +
                        (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
                                         std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
                                       : L"Dienst wird gesucht...");
@@ -137,7 +142,7 @@ void add_tray_icon(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = kTrayMsg;
     g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
-    wcscpy_s(g_nid.szTip, L"NA-AIS v1.8.0 — Neurobiologically Inspired Adaptive Artificial Immune System");
+    wcscpy_s(g_nid.szTip, L"NA-AIS v1.8.1 — Neurobiologically Inspired Adaptive Artificial Immune System");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -394,6 +399,78 @@ void load_live_state() {
         }
     }
 
+    // Live resource sum across ALL na_ais_*.exe processes (service, collector, watchdog, gui)
+    static std::unordered_map<DWORD, std::uint64_t> prev_cpu_100ns;
+    static ULONGLONG prev_wall_ms = 0;
+    {
+        const ULONGLONG now_ms = GetTickCount64();
+        const double dt_sec = (prev_wall_ms > 0 && now_ms > prev_wall_ms)
+            ? static_cast<double>(now_ms - prev_wall_ms) * 0.001
+            : 0.0;
+        SYSTEM_INFO si{};
+        GetSystemInfo(&si);
+        const double cores = std::max(1.0, static_cast<double>(si.dwNumberOfProcessors));
+
+        std::uint64_t sum_ws_bytes = 0;
+        double sum_cpu_pct = 0.0;
+        std::size_t proc_count = 0;
+        std::size_t readable_count = 0;
+        std::unordered_map<DWORD, std::uint64_t> next_cpu;
+
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32W pe{};
+            pe.dwSize = sizeof(pe);
+            if (Process32FirstW(snap, &pe)) {
+                do {
+                    std::wstring exe(pe.szExeFile);
+                    for (wchar_t& ch : exe) ch = towlower(ch);
+                    if (exe.rfind(L"na_ais_", 0) != 0) continue;
+                    ++proc_count;
+                    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+                    if (!h) continue;
+                    ++readable_count;
+                    PROCESS_MEMORY_COUNTERS pmc{};
+                    pmc.cb = sizeof(pmc);
+                    if (GetProcessMemoryInfo(h, &pmc, sizeof(pmc))) {
+                        sum_ws_bytes += static_cast<std::uint64_t>(pmc.WorkingSetSize);
+                    }
+                    FILETIME ft_c{}, ft_e{}, ft_k{}, ft_u{};
+                    if (GetProcessTimes(h, &ft_c, &ft_e, &ft_k, &ft_u)) {
+                        const std::uint64_t k = (static_cast<std::uint64_t>(ft_k.dwHighDateTime) << 32) | ft_k.dwLowDateTime;
+                        const std::uint64_t u = (static_cast<std::uint64_t>(ft_u.dwHighDateTime) << 32) | ft_u.dwLowDateTime;
+                        const std::uint64_t tot = k + u;
+                        next_cpu[pe.th32ProcessID] = tot;
+                        if (dt_sec > 0.05) {
+                            const auto it = prev_cpu_100ns.find(pe.th32ProcessID);
+                            if (it != prev_cpu_100ns.end() && tot >= it->second) {
+                                const double d_sec = static_cast<double>(tot - it->second) * 1e-7;
+                                sum_cpu_pct += (d_sec / (dt_sec * cores)) * 100.0;
+                            }
+                        }
+                    }
+                    CloseHandle(h);
+                } while (Process32NextW(snap, &pe));
+            }
+            CloseHandle(snap);
+        }
+        prev_cpu_100ns = std::move(next_cpu);
+        prev_wall_ms = now_ms;
+
+        std::ostringstream ts;
+        ts << std::fixed << std::setprecision(1);
+        if (proc_count > 0 && readable_count == proc_count) {
+            ts << (static_cast<double>(sum_ws_bytes) / (1024.0 * 1024.0)) << " MB | "
+               << std::setprecision(1) << sum_cpu_pct << "% (" << proc_count << ")";
+        } else {
+            double svc_mb = 0.0;
+            try { svc_mb = std::stod(next.ram_kb) / 1024.0; } catch (...) {}
+            const double gui_mb = static_cast<double>(sum_ws_bytes) / (1024.0 * 1024.0);
+            ts << "~" << (svc_mb + gui_mb) << " MB (" << readable_count << "/" << proc_count << ")";
+        }
+        next.total_summary = ts.str();
+    }
+
     g_view = std::move(next);
 
     // Check for NEW threat / integrity alerts (deduplicated by assessment id)
@@ -497,7 +574,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, f_head);
     SetTextColor(hdc, RGB(230, 237, 243));
-    const wchar_t* hdr = L"NA-AIS  v1.8.0 — Neurobiologically Inspired Adaptive Artificial Immune System";
+    const wchar_t* hdr = L"NA-AIS  v1.8.1 — Neurobiologically Inspired Adaptive Artificial Immune System";
     TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
 
     SelectObject(hdc, f_body);
@@ -516,7 +593,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
         (g_german ? L"Modus:          " : L"Mode:           ") + widen(g_view.mode),
         (g_german ? L"Immunstatus:    " : L"Immune State:   ") + widen(g_view.immune_state),
         (g_german ? L"Tick:           " : L"Tick:           ") + widen(g_view.tick),
-        (g_german ? L"RAM (KB):       " : L"RAM (KB):       ") + widen(g_view.ram_kb),
+        (g_german ? L"NA-AIS Gesamt:  " : L"NA-AIS Total:   ") + widen(g_view.total_summary),
         (g_german ? L"Prozesse:       " : L"Processes:      ") + widen(g_view.procs),
         (g_german ? L"Verbindungen:   " : L"Connections:    ") + widen(g_view.conns),
         (g_german ? L"Geräte:         " : L"Devices:        ") + widen(g_view.devices),
@@ -838,7 +915,7 @@ void open_findings_dialog(HWND parent) {
     }
     g_findings_hwnd = CreateWindowW(
         L"NaAisFindingsWnd",
-        L"NA-AIS v1.8.0 — Funde & Freigaben verwalten",
+        L"NA-AIS v1.8.1 — Funde & Freigaben verwalten",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
         CW_USEDEFAULT, CW_USEDEFAULT, 836, 446,
         parent, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -936,7 +1013,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
 
     g_hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"NA-AIS v1.8.0 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
+        L"NA-AIS v1.8.1 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
         WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
         nullptr, nullptr, hInst, nullptr);
