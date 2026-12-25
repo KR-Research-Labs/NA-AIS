@@ -725,6 +725,10 @@ int main(int argc, char* argv[]) {
                           << " checkpoint_errors=" << checkpoint_errors << std::endl;
             }
 
+            if (!collector_online) {
+                collector_online = (WaitNamedPipeW(L"\\\\.\\pipe\\TatarusAegisCollector", 0) != FALSE);
+            }
+
             if (tick == 1 || (tick % 40 == 0)) {
                 tatarus_sdk.run_idle_cycle(8);
             }

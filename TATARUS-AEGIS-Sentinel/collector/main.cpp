@@ -1,3 +1,4 @@
+#include "../core/key_manager.hpp"
 #include "../core/sentinel_clock.hpp"
 #include "../core/sentinel_crypto.hpp"
 #include "../core/sentinel_version.hpp"
@@ -11,14 +12,46 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
+#include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
+
+constexpr const wchar_t* kCollectorServiceName = L"TatarusAegisCollector";
+std::atomic<bool> g_running{true};
+SERVICE_STATUS_HANDLE g_svc_handle = nullptr;
+SERVICE_STATUS g_svc_status{};
+
+void handle_signal(int) noexcept {
+    g_running.store(false);
+}
+
+void set_svc_status(DWORD state, DWORD exit_code = NO_ERROR, DWORD wait_hint = 0) noexcept {
+    if (!g_svc_handle) return;
+    g_svc_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+    g_svc_status.dwCurrentState = state;
+    g_svc_status.dwWin32ExitCode = exit_code;
+    g_svc_status.dwWaitHint = wait_hint;
+    g_svc_status.dwControlsAccepted = (state == SERVICE_RUNNING)
+        ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN)
+        : 0;
+    SetServiceStatus(g_svc_handle, &g_svc_status);
+}
+
+void WINAPI collector_ctrl_handler(DWORD ctrl) {
+    if (ctrl == SERVICE_CONTROL_STOP || ctrl == SERVICE_CONTROL_SHUTDOWN) {
+        set_svc_status(SERVICE_STOP_PENDING, NO_ERROR, 5000);
+        g_running.store(false);
+    }
+}
 
 bool verify_envelope(const std::string& raw,
                      std::span<const std::uint8_t> key,
@@ -76,68 +109,45 @@ bool verify_envelope(const std::string& raw,
     return true;
 }
 
-} // namespace
+std::filesystem::path g_runtime_dir;
+std::filesystem::path g_out_dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\collector";
+std::filesystem::path g_key_dpapi = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\evidence\\vault.key.dpapi";
 
-int main(int argc, char* argv[]) {
-    std::filesystem::path out_dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\collector";
-    std::filesystem::path key_dpapi = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\evidence\\vault.key.dpapi";
-    bool self_test = false;
-
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--self-test") {
-            self_test = true;
-        } else if (arg == "--dir" && i + 1 < argc) {
-            out_dir = argv[++i];
-        } else if (arg == "--key-dpapi" && i + 1 < argc) {
-            key_dpapi = argv[++i];
-        }
-    }
-
-    std::filesystem::create_directories(out_dir);
+int run_collector_loop() {
+    std::filesystem::create_directories(g_out_dir);
     std::vector<std::uint8_t> key;
-    if (self_test) {
-        key = sentinel::forensics::EvidenceVault::generate_key();
-    } else if (!sentinel::crypto::load_dpapi_key(key_dpapi, key)) {
+    if (!g_runtime_dir.empty()) {
+        const auto key_dir = g_runtime_dir / "keys";
+        std::filesystem::create_directories(key_dir);
+        bool loaded = false;
+        for (int attempt = 0; attempt < 20 && g_running.load(); ++attempt) {
+            sentinel::crypto::KeyManager key_mgr(key_dir, sentinel::crypto::KeyScope::Production);
+            std::string kerr;
+            const auto st = key_mgr.initialize(false, kerr);
+            if (st != sentinel::crypto::KeyLoadStatus::MissingKeyWhenVaultExists &&
+                st != sentinel::crypto::KeyLoadStatus::CorruptedOrUnreadable &&
+                st != sentinel::crypto::KeyLoadStatus::ScopeMismatch &&
+                st != sentinel::crypto::KeyLoadStatus::WriteError) {
+                key = key_mgr.active_key();
+                loaded = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        if (!loaded) {
+            std::cerr << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
+                      << "] ERROR: Unable to load KeyManager key from " << key_dir.string() << "\n";
+            return 2;
+        }
+    } else if (!sentinel::crypto::load_dpapi_key(g_key_dpapi, key)) {
         std::cerr << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
-                  << "] ERROR: Shared DPAPI key not found or unreadable (" << key_dpapi.string()
+                  << "] ERROR: Shared DPAPI key not found or unreadable (" << g_key_dpapi.string()
                   << "). Refusing to silently create a new key identity!\n";
         return 2;
     }
 
     sentinel::forensics::EvidenceVault collector_vault(key);
-
-    if (self_test) {
-        // Test valid envelope + reject tampered + reject replay!
-        std::uint64_t last_seq = 0;
-        const std::string body = "1|1700000000000|SELF_TEST|abc123";
-        sentinel::Sha256Digest mac{};
-        (void)sentinel::crypto::hmac_sha256(
-            key,
-            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
-            mac);
-        const std::string valid_env = body + "|" + sentinel::crypto::to_hex(mac);
-        const std::string bad_body = "2|1700000000000|SELF_TEST|abc123";
-        const std::string bad_env = bad_body + "|0000000000000000000000000000000000000000000000000000000000000000";
-
-        std::string r1, r2, r3;
-        const bool ok1 = verify_envelope(valid_env, key, last_seq, r1);
-        const bool ok2 = verify_envelope(valid_env, key, last_seq, r2); // replay must fail!
-        const bool ok3 = verify_envelope(bad_env, key, last_seq, r3);   // forged HMAC must fail!
-
-        (void)collector_vault.append(sentinel::clock::now_unix_ms(), "COLLECTOR_SELF_TEST", "auth=ok;replay_rejected=true;hmac_verified=true");
-        const auto v = collector_vault.verify_all();
-        const bool saved = collector_vault.save_jsonl(out_dir / "collector_selftest.jsonl");
-        const bool all_ok = ok1 && !ok2 && !ok3 && v.valid && saved;
-        std::cout << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
-                  << "] self-test=" << (all_ok ? "PASS" : "FAIL")
-                  << " valid_env=" << ok1 << "(" << r1 << ")"
-                  << " replay_blocked=" << !ok2 << "(" << r2 << ")"
-                  << " bad_hmac_blocked=" << !ok3 << "(" << r3 << ")" << std::endl;
-        return all_ok ? 0 : 1;
-    }
-
-    const auto seq_path = out_dir / "collector_seq.state";
+    const auto seq_path = g_out_dir / "collector_seq.state";
     std::uint64_t last_seq = 0;
     if (std::filesystem::exists(seq_path)) {
         std::ifstream sin(seq_path);
@@ -146,17 +156,17 @@ int main(int argc, char* argv[]) {
 
     std::uint64_t accepted = 0;
     std::uint64_t rejected = 0;
-    const auto log_path = out_dir / "collector_vault.jsonl";
-    const auto rej_path = out_dir / "collector_rejected.log";
+    const auto log_path = g_out_dir / "collector_vault.jsonl";
+    const auto rej_path = g_out_dir / "collector_rejected.log";
 
     std::cout << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
               << "] Authenticated pipe \\\\.\\pipe\\TatarusAegisCollector"
               << " | LastSeq=" << last_seq << " | Key=DPAPI" << std::endl;
 
-    while (true) {
+    while (g_running.load()) {
         HANDLE pipe = CreateNamedPipeW(
             L"\\\\.\\pipe\\TatarusAegisCollector",
-            PIPE_ACCESS_INBOUND,
+            PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
             4,
             4096,
@@ -168,7 +178,38 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        const BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+        OVERLAPPED ov{};
+        ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!ov.hEvent) {
+            CloseHandle(pipe);
+            return 1;
+        }
+
+        bool connected = false;
+        const BOOL c_ok = ConnectNamedPipe(pipe, &ov);
+        if (c_ok) {
+            connected = true;
+        } else {
+            const DWORD err = GetLastError();
+            if (err == ERROR_PIPE_CONNECTED) {
+                connected = true;
+            } else if (err == ERROR_IO_PENDING) {
+                while (g_running.load()) {
+                    const DWORD w = WaitForSingleObject(ov.hEvent, 500);
+                    if (w == WAIT_OBJECT_0) {
+                        DWORD dummy = 0;
+                        connected = GetOverlappedResult(pipe, &ov, &dummy, FALSE) != FALSE;
+                        break;
+                    }
+                    if (w != WAIT_TIMEOUT) break;
+                }
+                if (!connected) {
+                    CancelIo(pipe);
+                }
+            }
+        }
+        CloseHandle(ov.hEvent);
+
         if (connected) {
             char buf[4096]{};
             DWORD bytes_read = 0;
@@ -188,8 +229,91 @@ int main(int argc, char* argv[]) {
                     rout << sentinel::clock::now_unix_ms() << "|" << reason << "|" << envelope << "\n";
                 }
             }
+            DisconnectNamedPipe(pipe);
         }
-        DisconnectNamedPipe(pipe);
         CloseHandle(pipe);
     }
+
+    std::cout << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
+              << "] Stopped cleanly (accepted=" << accepted << ", rejected=" << rejected << ")\n";
+    return 0;
+}
+
+void WINAPI collector_service_main(DWORD, LPWSTR*) {
+    g_svc_handle = RegisterServiceCtrlHandlerW(kCollectorServiceName, collector_ctrl_handler);
+    if (!g_svc_handle) return;
+    set_svc_status(SERVICE_START_PENDING, NO_ERROR, 5000);
+    g_running.store(true);
+    set_svc_status(SERVICE_RUNNING);
+    const int rc = run_collector_loop();
+    set_svc_status(SERVICE_STOPPED, rc == 0 ? NO_ERROR : static_cast<DWORD>(rc));
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    std::signal(SIGINT, handle_signal);
+    std::signal(SIGTERM, handle_signal);
+
+    bool self_test = false;
+    bool run_scm = false;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--self-test") {
+            self_test = true;
+        } else if (arg == "--scm") {
+            run_scm = true;
+        } else if (arg == "--runtime-dir" && i + 1 < argc) {
+            g_runtime_dir = argv[++i];
+            g_out_dir = g_runtime_dir / "collector";
+        } else if (arg == "--dir" && i + 1 < argc) {
+            g_out_dir = argv[++i];
+        } else if (arg == "--key-dpapi" && i + 1 < argc) {
+            g_key_dpapi = argv[++i];
+        }
+    }
+
+    if (self_test) {
+        std::filesystem::create_directories(g_out_dir);
+        const auto key = sentinel::forensics::EvidenceVault::generate_key();
+        sentinel::forensics::EvidenceVault collector_vault(key);
+
+        std::uint64_t last_seq = 0;
+        const std::string body = "1|1700000000000|SELF_TEST|abc123";
+        sentinel::Sha256Digest mac{};
+        (void)sentinel::crypto::hmac_sha256(
+            key,
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+            mac);
+        const std::string valid_env = body + "|" + sentinel::crypto::to_hex(mac);
+        const std::string bad_body = "2|1700000000000|SELF_TEST|abc123";
+        const std::string bad_env = bad_body + "|0000000000000000000000000000000000000000000000000000000000000000";
+
+        std::string r1, r2, r3;
+        const bool ok1 = verify_envelope(valid_env, key, last_seq, r1);
+        const bool ok2 = verify_envelope(valid_env, key, last_seq, r2);
+        const bool ok3 = verify_envelope(bad_env, key, last_seq, r3);
+
+        (void)collector_vault.append(sentinel::clock::now_unix_ms(), "COLLECTOR_SELF_TEST", "auth=ok;replay_rejected=true;hmac_verified=true");
+        const auto v = collector_vault.verify_all();
+        const bool saved = collector_vault.save_jsonl(g_out_dir / "collector_selftest.jsonl");
+        const bool all_ok = ok1 && !ok2 && !ok3 && v.valid && saved;
+        std::cout << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
+                  << "] self-test=" << (all_ok ? "PASS" : "FAIL")
+                  << " valid_env=" << ok1 << "(" << r1 << ")"
+                  << " replay_blocked=" << !ok2 << "(" << r2 << ")"
+                  << " bad_hmac_blocked=" << !ok3 << "(" << r3 << ")" << std::endl;
+        return all_ok ? 0 : 1;
+    }
+
+    if (run_scm) {
+        SERVICE_TABLE_ENTRYW table[] = {
+            { const_cast<LPWSTR>(kCollectorServiceName), collector_service_main },
+            { nullptr, nullptr }
+        };
+        return StartServiceCtrlDispatcherW(table) ? 0 : static_cast<int>(GetLastError());
+    }
+
+    return run_collector_loop();
 }

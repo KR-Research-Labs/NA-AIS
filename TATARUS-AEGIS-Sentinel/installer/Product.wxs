@@ -73,6 +73,21 @@
         <File Id="FileSentinelCollector"
               Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_collector.exe"
               KeyPath="yes" />
+        <ServiceInstall Id="InstallTatarusAegisCollector"
+                        Name="TatarusAegisCollector"
+                        DisplayName="TATARUS AEGIS Sentinel Evidence Collector"
+                        Description="Independent authenticated forensic evidence collector for TATARUS AEGIS Sentinel"
+                        Type="ownProcess"
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal"
+                        Arguments="--scm --runtime-dir &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\runtime&quot;" />
+        <ServiceControl Id="ControlTatarusAegisCollector"
+                        Name="TatarusAegisCollector"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
       </Component>
 
       <Component Id="CmpSentinelVerify" Guid="8F41C2A0-11D4-4E8B-9F12-140000000004">

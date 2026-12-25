@@ -3,7 +3,7 @@
 **Datum:** 2026-12-25 (Aktualisiert nach allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **Zielplattform:** Windows 11 x64 (`C++23`, MSVC `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,30 MB`, SHA-256 `17a0ac1655f0693834ae0e62c8c5273970050e0c1ded61146894a82a1151aa23`)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,31 MB`, SHA-256 `238efc709937d831160865f79ce19af678f16a1cf1573352275af3278a7eaeee`)  
 **GitHub-Release:** `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---

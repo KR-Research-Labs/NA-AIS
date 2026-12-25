@@ -44,6 +44,7 @@ struct LiveView final {
     std::string tick = "0";
     std::string ram_kb = "0";
     std::string threat_load = "0.0000";
+    std::string process_threat_load = "0.0000";
     std::string neural_rate = "0.0000";
     std::string neural_spikes = "0";
     std::string sympathetic = "0.0000";
@@ -74,7 +75,7 @@ struct LiveView final {
     struct SensorLine { std::string name, health, events, note; };
     struct AlertCandidate {
         std::uint64_t id = 0;
-        std::string kind, state, process, pid, authorized, risk, summary;
+        std::string kind, state, proc_state, process, pid, authorized, risk, tatarus, proc_load, mycelia, summary;
     };
     std::vector<SensorLine> sensors;
     std::vector<std::string> recent_summaries;
@@ -204,6 +205,7 @@ void load_live_state() {
     next.tick = find_val(j, "tick", false);
     next.ram_kb = find_val(j, "working_set_kb", false);
     next.threat_load = find_val(j, "threat_load", false);
+    next.process_threat_load = find_val(j, "process_threat_load", false);
     next.neural_rate = find_val(j, "neural_mean_rate_hz", false);
     next.neural_spikes = find_val(j, "neural_spikes", false);
     next.sympathetic = find_val(j, "nervus_sympathetic", false);
@@ -294,15 +296,27 @@ void load_live_state() {
             try { aid = id_s.empty() ? 0 : std::stoull(id_s); } catch (...) {}
             const std::string kind = find_val(obj, "kind", true);
             const std::string state = find_val(obj, "state", true);
+            const std::string pstate = find_val(obj, "proc_state", true);
             const std::string proc = find_val(obj, "process", true);
             const std::string pid = find_val(obj, "pid", false);
             const std::string auth = find_val(obj, "authorized", true);
             const std::string risk = find_val(obj, "risk", false);
+            const std::string tatarus = find_val(obj, "tatarus", false);
+            const std::string pload = find_val(obj, "proc_load", false);
+            const std::string mycelia = find_val(obj, "mycelia", false);
             const std::string sum = find_val(obj, "summary", true);
-            const std::string proc_label = proc + (!pid.empty() && pid != "0" ? (" (PID " + pid + ")") : "");
+            const std::string proc_label = proc + (!pid.empty() && pid != "0" ? (" (" + pid + ")") : "");
+            const std::string risk_s = risk.empty() ? "0" : risk;
+            const std::string tat_s = tatarus.empty() ? "0" : tatarus;
+            const std::string pl_s = pload.empty() ? "0" : pload;
+            const std::string myc_s = mycelia.empty() ? "0" : mycelia;
             next.recent_summaries.push_back(
-                "[" + state + "] " + proc_label + " | " + kind + " | risk=" + risk);
-            next.alerts.push_back({ aid, kind, state, proc, pid, auth, risk, sum });
+                "[" + state + "] " + proc_label +
+                " | risk=" + risk_s +
+                " | tatarus=" + tat_s +
+                " | proc=" + pl_s +
+                " | mycelia=" + myc_s);
+            next.alerts.push_back({ aid, kind, state, pstate, proc, pid, auth, risk, tatarus, pload, mycelia, sum });
             cur = line_end + 1;
         }
     }
@@ -445,6 +459,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SelectObject(hdc, f_body);
     std::vector<std::wstring> tat = {
         L"ThreatLoad:     " + widen(g_view.threat_load),
+        L"ProcLoad:       " + widen(g_view.process_threat_load.empty() ? "0.0000" : g_view.process_threat_load),
         L"Spike Rate Hz:  " + widen(g_view.neural_rate),
         L"Total Spikes:   " + widen(g_view.neural_spikes),
         L"Sympathetic:    " + widen(g_view.sympathetic),
@@ -454,7 +469,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
         L"Causal Edges:   " + widen(g_view.causal_edges),
     };
     for (std::size_t i = 0; i < tat.size(); ++i) {
-        TextOutW(hdc, 394, 108 + static_cast<int>(i) * 20, tat[i].c_str(), static_cast<int>(tat[i].size()));
+        TextOutW(hdc, 394, 108 + static_cast<int>(i) * 19, tat[i].c_str(), static_cast<int>(tat[i].size()));
     }
 
     // Card 3: Mycelia Field Heatmap (8x8 real field preview)
@@ -512,7 +527,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     int row = 0;
     for (std::size_t i = start_idx; i < g_view.recent_summaries.size(); ++i, ++row) {
         const std::wstring s = widen(g_view.recent_summaries[i]);
-        TextOutW(hdc, 34, 552 + row * 19, s.c_str(), static_cast<int>(std::min<std::size_t>(s.size(), 125)));
+        TextOutW(hdc, 34, 552 + row * 19, s.c_str(), static_cast<int>(std::min<std::size_t>(s.size(), 138)));
     }
 
     DeleteObject(f_head);

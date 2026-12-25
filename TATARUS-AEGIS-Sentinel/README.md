@@ -104,7 +104,7 @@ All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu
   - `sentinel_vi_suite.exe`: **12 / 12 PASS** (100 restarts, 10,001 events, key rotation, 4×250 parallel vault writes)
   - `sentinel_real_e2e.exe` & `sentinel_collector.exe --self-test`: **PASS**
   - **Isolated `Protect` validation (`testlab/RUN_ISOLATED_PROTECT_VALIDATION.ps1`):** **4 / 4 PASS** (fail-closed unsigned policy downgrade to `Observe`, signed policy `VALID_AUTHENTICATED` in `Protect`, `sentinel_real_e2e.exe`, `sentinel_watchdog.exe --once` recovery)
-  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.3 MB`, SHA-256 `17a0ac1655f0693834ae0e62c8c5273970050e0c1ded61146894a82a1151aa23`)
+  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.31 MB`, SHA-256 `238efc709937d831160865f79ce19af678f16a1cf1573352275af3278a7eaeee`, incl. `TatarusAegisCollector` SCM service & `sentinel_watchdog.exe`)
   - **Operational hardening status:** Out-of-process recovery watchdog (`sentinel_watchdog.exe`), mandatory fail-closed HMAC policy in `Protect`/`Containment` mode, isolated `Protect` validation harness, and 168h soak-test harness (`testlab/RUN_SOAK_168H.ps1`) are implemented and verified. Only the real **168-hour continuous soak run** remains `NOT_RUN` (short 15s baseline completed).
 
 ---
