@@ -825,6 +825,17 @@ std::size_t EnforcementEngine::quarantined_count() const noexcept {
     return n;
 }
 
+std::vector<QuarantineEntry> EnforcementEngine::list_quarantined() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<QuarantineEntry> out;
+    for (const auto& [id, e] : quarantined_) {
+        if (e.status == "QUARANTINED") {
+            out.push_back(e);
+        }
+    }
+    return out;
+}
+
 std::size_t EnforcementEngine::active_firewall_rules_count() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     return owned_firewall_rules_.size();

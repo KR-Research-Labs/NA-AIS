@@ -823,6 +823,21 @@ int main() {
         const bool bad_revoke = !sentinel::ipc::parse_control_request(
             "REVOKE|0|0|short|App.exe|" + sample_path, req, &perr);
         check(ok_revoke && bad_revoke, "IPC-03", "ControlPipe validates REVOKE action with 64-hex SHA-256 + path");
+
+        // V190-01: RESTORE action validation
+        const bool ok_restore = sentinel::ipc::parse_control_request(
+            "RESTORE|0|0|" + valid_sha + "|Q-0001|" + sample_path, req, &perr) &&
+            req.action == sentinel::ipc::ControlAction::Restore && req.process_name == "Q-0001";
+        const bool bad_restore = !sentinel::ipc::parse_control_request(
+            "RESTORE|0|0|" + valid_sha + "||" + sample_path, req, &perr);
+        check(ok_restore && bad_restore, "IPC-04", "ControlPipe validates RESTORE action requiring quarantine ID");
+
+        // V190-02: Off-host pin JSON export
+        const auto pin_path = al_dir / "offhost_pin.json";
+        sentinel::forensics::EvidenceVault pin_vault(al_key, 1);
+        (void)pin_vault.append(1798200000000ULL, "PIN_TEST", "ok=true");
+        const bool pin_ok = pin_vault.export_offhost_pin(pin_path) && std::filesystem::exists(pin_path);
+        check(pin_ok, "PIN-01", "EvidenceVault exports HMAC-authenticated off-host checkpoint pin JSON");
     }
 
     // Clean up test_tmp

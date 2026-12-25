@@ -1,0 +1,38 @@
+name: NA-AIS CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (x64)
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: cmake -S . -B build -A x64
+
+      - name: Build Release (/W4 /WX)
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: cmake --build build --config Release --target ALL_BUILD
+
+      - name: Run unit tests
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: .\build\Release\na_ais_tests.exe
+
+      - name: Run acceptance VI suite
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: .\build\Release\na_ais_vi_suite.exe
+
+      - name: Run real loopback E2E test
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: .\build\Release\na_ais_real_e2e.exe
+
+      - name: Run collector self-test
+        working-directory: TATARUS-AEGIS-Sentinel
+        run: .\build\Release\na_ais_collector.exe --self-test

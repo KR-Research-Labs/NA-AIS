@@ -259,6 +259,66 @@ VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
     rec.hmac_hex = crypto::to_hex(mac);
 
     if (persistent_) {
+        if (max_segment_bytes_ > 0) {
+            std::error_code sz_ec;
+            const auto fsz = std::filesystem::exists(vault_path_, sz_ec)
+                ? static_cast<std::uint64_t>(std::filesystem::file_size(vault_path_, sz_ec))
+                : 0ULL;
+            if (!sz_ec && fsz >= max_segment_bytes_ && record_count_ > 0) {
+                const std::uint64_t prev_seq = (next_seq_ > 1) ? (next_seq_ - 1) : 0;
+                const std::string prev_head = head_hash_hex_;
+                const auto stem = vault_path_.stem().string();
+                const auto seg_name = stem + "_seg_" + std::to_string(prev_seq) + "_" +
+                                      std::to_string(timestamp_unix_ms) + vault_path_.extension().string();
+                const auto seg_path = vault_path_.parent_path() / seg_name;
+                std::error_code mv_ec;
+                std::filesystem::rename(vault_path_, seg_path, mv_ec);
+                if (!mv_ec) {
+                    ++rotation_count_;
+                    // Start a fresh verifiable segment anchored cryptographically to the previous segment
+                    next_seq_ = 1;
+                    head_hash_hex_ = kGenesisHash;
+                    VaultRecord anchor;
+                    anchor.sequence = next_seq_++;
+                    anchor.key_generation = key_gen_;
+                    anchor.timestamp_unix_ms = timestamp_unix_ms;
+                    anchor.received_unix_ms = (received_unix_ms > 0) ? received_unix_ms : timestamp_unix_ms;
+                    anchor.event_type = "VAULT_ROTATION_ANCHOR";
+                    anchor.payload_json = "prev_segment=" + seg_name +
+                                          ";prev_seq=" + std::to_string(prev_seq) +
+                                          ";prev_head=" + prev_head +
+                                          ";rotation=" + std::to_string(rotation_count_);
+                    anchor.prev_hash_hex = head_hash_hex_;
+                    const std::string abody = canonical_body(anchor);
+                    Sha256Digest ah{};
+                    (void)crypto::sha256_string(abody, ah);
+                    anchor.record_hash_hex = crypto::to_hex(ah);
+                    Sha256Digest amac{};
+                    (void)crypto::hmac_sha256(
+                        key_,
+                        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(abody.data()), abody.size()),
+                        amac);
+                    anchor.hmac_hex = crypto::to_hex(amac);
+                    if (write_line_durable(vault_path_, format_record_jsonl(anchor))) {
+                        head_hash_hex_ = anchor.record_hash_hex;
+                        ++record_count_;
+                        // Recompute current record link on top of the anchor
+                        rec.sequence = next_seq_++;
+                        rec.prev_hash_hex = head_hash_hex_;
+                        const std::string rbody = canonical_body(rec);
+                        Sha256Digest rh{};
+                        (void)crypto::sha256_string(rbody, rh);
+                        rec.record_hash_hex = crypto::to_hex(rh);
+                        Sha256Digest rmac{};
+                        (void)crypto::hmac_sha256(
+                            key_,
+                            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(rbody.data()), rbody.size()),
+                            rmac);
+                        rec.hmac_hex = crypto::to_hex(rmac);
+                    }
+                }
+            }
+        }
         const std::string line = format_record_jsonl(rec);
         if (!write_line_durable(vault_path_, line)) {
             --next_seq_;
@@ -722,6 +782,46 @@ std::uint32_t EvidenceVault::key_generation() const noexcept {
 std::string EvidenceVault::head_hash() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return head_hash_hex_;
+}
+
+void EvidenceVault::set_max_segment_bytes(std::uint64_t bytes) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    max_segment_bytes_ = bytes;
+}
+
+std::uint64_t EvidenceVault::rotation_count() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return rotation_count_;
+}
+
+bool EvidenceVault::export_offhost_pin(const std::filesystem::path& pin_path) const {
+    if (pin_path.empty()) return false;
+    const auto cp = create_checkpoint();
+    std::error_code ec;
+    if (pin_path.has_parent_path()) {
+        std::filesystem::create_directories(pin_path.parent_path(), ec);
+    }
+    auto tmp = pin_path;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out << "{\n"
+            << "  \"schema_version\": \"1.0\",\n"
+            << "  \"seq\": " << cp.sequence << ",\n"
+            << "  \"kgen\": " << cp.key_generation << ",\n"
+            << "  \"ts\": " << cp.timestamp_unix_ms << ",\n"
+            << "  \"head_hash\": \"" << cp.head_hash_hex << "\",\n"
+            << "  \"hmac\": \"" << cp.checkpoint_hmac_hex << "\"\n"
+            << "}\n";
+        out.flush();
+        if (!out.good()) return false;
+    }
+    if (!MoveFileExW(tmp.c_str(), pin_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
 }
 
 } // namespace sentinel::forensics

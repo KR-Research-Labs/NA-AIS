@@ -82,6 +82,7 @@ public:
     [[nodiscard]] bool is_suspended(std::uint32_t pid) const noexcept;
     [[nodiscard]] std::size_t suspended_count() const noexcept;
     [[nodiscard]] std::size_t quarantined_count() const noexcept;
+    [[nodiscard]] std::vector<QuarantineEntry> list_quarantined() const;
     [[nodiscard]] std::size_t active_firewall_rules_count() const noexcept;
 
     // Anti-self-DoS circuit breaker & rollback for automatic destructive enforcement actions

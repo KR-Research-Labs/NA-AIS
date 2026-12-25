@@ -18,6 +18,7 @@ enum class ControlAction {
     Allow,
     Revoke,
     Quarantine,
+    Restore,
     Remove,
     Resume
 };

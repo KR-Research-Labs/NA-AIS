@@ -5,11 +5,11 @@
 namespace sentinel {
 
 constexpr std::uint32_t kSentinelVersionMajor = 1;
-constexpr std::uint32_t kSentinelVersionMinor = 8;
-constexpr std::uint32_t kSentinelVersionPatch = 1;
-constexpr const char* kSentinelVersionNumeric = "1.8.1";
-constexpr const char* kSentinelVersionCodename = "Interactive Control Plane";
-constexpr const char* kSentinelVersionString = "1.8.1 - Interactive Control Plane";
+constexpr std::uint32_t kSentinelVersionMinor = 9;
+constexpr std::uint32_t kSentinelVersionPatch = 0;
+constexpr const char* kSentinelVersionNumeric = "1.9.0";
+constexpr const char* kSentinelVersionCodename = "Enterprise Foundations";
+constexpr const char* kSentinelVersionString = "1.9.0 - Enterprise Foundations";
 constexpr const char* kSentinelProductName = "NA-AIS";
 constexpr const char* kSentinelFullName =
     "Neurobiologically Inspired Adaptive Artificial Immune System for Windows";

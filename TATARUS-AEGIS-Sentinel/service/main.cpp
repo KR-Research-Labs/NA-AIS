@@ -63,7 +63,8 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
                             const sentinel::sensors::SensorFusionEngine& fusion,
                             const sentinel::immune::TatarusSdkStatus& sdk_status,
                             bool collector_online,
-                            const sentinel::policy::UiAllowlist& ui_allowlist) {
+                            const sentinel::policy::UiAllowlist& ui_allowlist,
+                            const sentinel::config::NetworkPolicy& net_pol) {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(4);
     const auto& tat = eng.tatarus().telemetry();
@@ -256,7 +257,38 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
             << "\",\"reason\":\"" << sentinel::json_escape(ae.reason)
             << "\",\"ts\":" << ae.timestamp_unix_ms << "}";
     }
-    oss << "\n  ]\n";
+    oss << "\n  ],\n";
+    const auto q_entries = enf.list_quarantined();
+    oss << "  \"quarantine\": [\n";
+    for (std::size_t i = 0; i < q_entries.size(); ++i) {
+        const auto& qe = q_entries[i];
+        if (i) oss << ",\n";
+        oss << "    {\"id\":\"" << sentinel::json_escape(qe.quarantine_id)
+            << "\",\"sha256\":\"" << sentinel::json_escape(qe.sha256_hex)
+            << "\",\"orig_path\":\"" << sentinel::json_escape(qe.original_path.string())
+            << "\",\"rule\":\"" << sentinel::json_escape(qe.trigger_rule)
+            << "\",\"size\":" << qe.file_size
+            << ",\"ts\":" << qe.timestamp_unix_ms << "}";
+    }
+    oss << "\n  ],\n";
+    oss << "  \"policy\": {\"status\":\"" << sentinel::json_escape(policy_status)
+        << "\",\"version\":" << net_pol.policy_version
+        << ",\"key_id\":\"" << sentinel::json_escape(net_pol.key_id)
+        << "\",\"blocked_ports\":[";
+    bool first_bp = true;
+    for (const auto port : net_pol.blocked_ports) {
+        if (!first_bp) oss << ",";
+        first_bp = false;
+        oss << port;
+    }
+    oss << "],\"blocked_ips\":[";
+    bool first_bi = true;
+    for (const auto& ip : net_pol.blocked_ips) {
+        if (!first_bi) oss << ",";
+        first_bi = false;
+        oss << "\"" << sentinel::json_escape(ip) << "\"";
+    }
+    oss << "]}\n";
     oss << "}\n";
     return oss.str();
 }
@@ -544,6 +576,8 @@ int main(int argc, char* argv[]) {
         }
 
         sentinel::forensics::EvidenceVault vault(key_mgr.active_key(), key_mgr.active_generation());
+        // Automatic 100 MiB segment rotation keeps vault files & verification fast in long runs.
+        vault.set_max_segment_bytes(100ULL * 1024 * 1024);
         sentinel::forensics::VaultVerifyResult vres;
         const auto vopen = vault.open_persistent(vault_path, key_mgr, vres);
         std::string resume_status = "OPENED_NEW";
@@ -737,6 +771,14 @@ int main(int argc, char* argv[]) {
                 return resp;
             }
 
+            if (req.action == sentinel::ipc::ControlAction::Restore) {
+                const auto rr = enforcer.restore_file(req.process_name, true);
+                resp.ok = (rr.outcome == sentinel::EnforcementOutcome::Succeeded);
+                resp.detail = rr.detail.empty() ? (resp.ok ? "Datei wiederhergestellt" : "Restore fehlgeschlagen") : rr.detail;
+                audit_ui(resp.ok ? "RESTORE" : "RESTORE_FAILED", resp.detail);
+                return resp;
+            }
+
             if (req.action == sentinel::ipc::ControlAction::Resume) {
                 const auto rr = enforcer.resume_process(req.pid);
                 resp.ok = (rr.outcome == sentinel::EnforcementOutcome::Succeeded);
@@ -906,6 +948,16 @@ int main(int argc, char* argv[]) {
                 if (ev.sha256_hex.empty() && !ev.image_path.empty()) {
                     ev.sha256_hex = resolve_sha256_cached(ev.image_path);
                 }
+                // Tag potential screenshot-capture module loads for correlation visibility
+                {
+                    std::string low_det = sentinel::policy::UiAllowlist::normalize_path(ev.detail);
+                    if (low_det.find("imageload") != std::string::npos &&
+                        (low_det.find("dxgi.dll") != std::string::npos ||
+                         low_det.find("gdi32full.dll") != std::string::npos ||
+                         low_det.find("windowscodecs.dll") != std::string::npos)) {
+                        ev.detail += " [ScreenCaptureContext]";
+                    }
+                }
                 // Wire live Sysmon EID 8 / non-routine EID 10 into WindowsSensorSuite's RWX delta
                 // correlator with source PID/name and target creation_time_ft (prevents PID reuse).
                 if (ev.target_pid != 0 &&
@@ -966,7 +1018,14 @@ int main(int argc, char* argv[]) {
                 assessment.primary_path = ev.image_path;
                 assessment.primary_sha256 = ev.sha256_hex;
 
-                if (!(allowlisted && !assessment.hard_rule_triggered)) {
+                const std::string low_proc = sentinel::policy::UiAllowlist::normalize_path(ev.process_name);
+                const std::string low_det = sentinel::policy::UiAllowlist::normalize_path(ev.detail);
+                const bool is_self_runtime_io =
+                    !assessment.hard_rule_triggered &&
+                    (low_proc == "na_ais_service.exe" || low_proc == "na_ais_collector.exe" || low_proc == "na_ais_watchdog.exe") &&
+                    (low_det.find("eid 11 filecreate") != std::string::npos) &&
+                    (low_det.find("\\programdata\\na-ais\\runtime\\") != std::string::npos);
+                if (!(allowlisted && !assessment.hard_rule_triggered) && !is_self_runtime_io) {
                     recent.push_back(assessment);
                     if (recent.size() > 32) recent.erase(recent.begin());
                 }
@@ -1085,13 +1144,14 @@ int main(int argc, char* argv[]) {
 
             if (tick == 1 || (tick % 40 == 0)) {
                 tatarus_sdk.run_idle_cycle(8);
+                (void)vault.export_offhost_pin(runtime_dir / "offhost_pin.json");
             }
             sdk_status = tatarus_sdk.status();
 
             const std::string json = build_live_json(
                 snap, engine, enforcer, vault, bus, recent, tick, current_working_set_kb(),
                 interval_ms, resume_status, vault_write_errors, checkpoint_errors,
-                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, sdk_status, collector_online, ui_allowlist);
+                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, sdk_status, collector_online, ui_allowlist, net_pol);
             const auto tmp_path = runtime_dir / "live_state.json.tmp";
             {
                 std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);

@@ -58,6 +58,7 @@ const char* to_string(ControlAction action) noexcept {
         case ControlAction::Allow: return "ALLOW";
         case ControlAction::Revoke: return "REVOKE";
         case ControlAction::Quarantine: return "QUARANTINE";
+        case ControlAction::Restore: return "RESTORE";
         case ControlAction::Remove: return "REMOVE";
         case ControlAction::Resume: return "RESUME";
         case ControlAction::Invalid: return "INVALID";
@@ -103,7 +104,12 @@ bool parse_control_request(const std::string& raw_line,
     const std::string act = parts[0];
     if (act == "PING") {
         out.action = ControlAction::Ping;
-        return true;
+        if (out.action == ControlAction::Resume && out.pid == 0) {
+        if (err_out) *err_out = "Valid PID required for RESUME";
+        return false;
+    }
+
+    return true;
     }
     if (parts.size() < 6) {
         if (err_out) *err_out = "Expected 6 pipe-separated fields";
@@ -113,6 +119,7 @@ bool parse_control_request(const std::string& raw_line,
     if (act == "ALLOW") out.action = ControlAction::Allow;
     else if (act == "REVOKE") out.action = ControlAction::Revoke;
     else if (act == "QUARANTINE") out.action = ControlAction::Quarantine;
+    else if (act == "RESTORE") out.action = ControlAction::Restore;
     else if (act == "REMOVE") out.action = ControlAction::Remove;
     else if (act == "RESUME") out.action = ControlAction::Resume;
     else {
@@ -153,6 +160,11 @@ bool parse_control_request(const std::string& raw_line,
     if ((out.action == ControlAction::Quarantine || out.action == ControlAction::Remove) &&
         is_critical_protected_process_name(out.process_name)) {
         if (err_out) *err_out = "Protected critical Windows/NA-AIS process cannot be quarantined or removed";
+        return false;
+    }
+
+    if (out.action == ControlAction::Restore && out.process_name.empty()) {
+        if (err_out) *err_out = "Quarantine ID required for RESTORE";
         return false;
     }
 

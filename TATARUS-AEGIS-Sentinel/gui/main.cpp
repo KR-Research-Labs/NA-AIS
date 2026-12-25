@@ -44,6 +44,9 @@ constexpr int kLblFindingStatusId = 306;
 constexpr int kBtnTabFindingsId = 307;
 constexpr int kBtnTabAllowlistId = 308;
 constexpr int kBtnRevokeId = 309;
+constexpr int kBtnTabQuarantineId = 310;
+constexpr int kBtnTabPolicyId = 311;
+constexpr int kBtnRestoreId = 312;
 
 bool g_german = true;
 bool g_really_exit = false;
@@ -96,17 +99,27 @@ struct LiveView final {
     struct AllowlistItem {
         std::string sha256, path, process, reason;
     };
+    struct QuarantineItem {
+        std::string id, sha256, orig_path, rule;
+    };
+    std::string policy_status_txt = "UNKNOWN";
+    std::string policy_version = "0";
+    std::string policy_key_id = "-";
+    std::string policy_ports = "-";
+    std::string policy_ips = "-";
     std::vector<SensorLine> sensors;
     std::vector<std::string> recent_summaries;
     std::vector<AlertCandidate> alerts;
     std::vector<AllowlistItem> allowlist;
+    std::vector<QuarantineItem> quarantine;
 };
 
 LiveView g_view;
 HWND g_findings_hwnd = nullptr;
-bool g_show_allowlist_tab = false;
+int g_active_tab = 0; // 0=Funde, 1=Freigaben, 2=Quarantäne, 3=Policy
 std::vector<LiveView::AlertCandidate> g_dialog_items;
 std::vector<LiveView::AllowlistItem> g_dialog_allowlist;
+std::vector<LiveView::QuarantineItem> g_dialog_quarantine;
 bool g_alerts_initialized = false;
 std::uint64_t g_last_alerted_id = 0;
 bool g_integrity_alerted = false;
@@ -125,7 +138,7 @@ void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD 
 
 void update_tray_tooltip() {
     if (!g_hwnd) return;
-    std::wstring tip = L"NA-AIS v1.8.1 | " +
+    std::wstring tip = L"NA-AIS v1.9.0 | " +
                        (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
                                         std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
                                       : L"Dienst wird gesucht...");
@@ -142,7 +155,7 @@ void add_tray_icon(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = kTrayMsg;
     g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
-    wcscpy_s(g_nid.szTip, L"NA-AIS v1.8.1 — Neurobiologically Inspired Adaptive Artificial Immune System");
+    wcscpy_s(g_nid.szTip, L"NA-AIS v1.9.0 — Neurobiologically Inspired Adaptive Artificial Immune System");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -399,6 +412,43 @@ void load_live_state() {
         }
     }
 
+    // Parse quarantined items array
+    const auto qpos = j.find("\"quarantine\": [");
+    if (qpos != std::string::npos) {
+        const auto q_start = j.find('[', qpos);
+        const auto q_end = (q_start == std::string::npos) ? std::string::npos : j.find(']', q_start);
+        std::size_t cur = (q_start == std::string::npos) ? qpos : q_start;
+        while (q_end != std::string::npos && (cur = j.find("{\"id\":", cur)) != std::string::npos && cur < q_end) {
+            const auto line_end = j.find('}', cur);
+            if (line_end == std::string::npos || line_end > q_end) break;
+            const std::string obj = j.substr(cur, line_end - cur + 1);
+            next.quarantine.push_back({
+                find_val(obj, "id", true),
+                find_val(obj, "sha256", true),
+                find_val(obj, "orig_path", true),
+                find_val(obj, "rule", true)
+            });
+            cur = line_end + 1;
+        }
+    }
+
+    // Parse policy summary object
+    if (const std::string pol_o = parse_obj("policy"); !pol_o.empty()) {
+        next.policy_status_txt = find_val(pol_o, "status", true);
+        next.policy_version = find_val(pol_o, "version", false);
+        next.policy_key_id = find_val(pol_o, "key_id", true);
+        const auto bp = pol_o.find("\"blocked_ports\":[");
+        if (bp != std::string::npos) {
+            const auto be = pol_o.find(']', bp + 17);
+            if (be != std::string::npos) next.policy_ports = pol_o.substr(bp + 17, be - (bp + 17));
+        }
+        const auto bi = pol_o.find("\"blocked_ips\":[");
+        if (bi != std::string::npos) {
+            const auto bie = pol_o.find(']', bi + 15);
+            if (bie != std::string::npos) next.policy_ips = pol_o.substr(bi + 15, bie - (bi + 15));
+        }
+    }
+
     // Live resource sum across ALL na_ais_*.exe processes (service, collector, watchdog, gui)
     static std::unordered_map<DWORD, std::uint64_t> prev_cpu_100ns;
     static ULONGLONG prev_wall_ms = 0;
@@ -574,7 +624,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, f_head);
     SetTextColor(hdc, RGB(230, 237, 243));
-    const wchar_t* hdr = L"NA-AIS  v1.8.1 — Neurobiologically Inspired Adaptive Artificial Immune System";
+    const wchar_t* hdr = L"NA-AIS  v1.9.0 — Neurobiologically Inspired Adaptive Artificial Immune System";
     TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
 
     SelectObject(hdc, f_body);
@@ -724,16 +774,20 @@ void populate_findings_list(HWND dlg) {
     SendMessageW(lb, LB_RESETCONTENT, 0, 0);
     g_dialog_items.clear();
     g_dialog_allowlist.clear();
+    g_dialog_quarantine.clear();
 
     const std::wstring tab_al = L"Freigaben (" + std::to_wstring(g_view.allowlist.size()) + L")";
+    const std::wstring tab_qu = L"Quarantäne (" + std::to_wstring(g_view.quarantine.size()) + L")";
     SetDlgItemTextW(dlg, kBtnTabAllowlistId, tab_al.c_str());
+    SetDlgItemTextW(dlg, kBtnTabQuarantineId, tab_qu.c_str());
 
-    ShowWindow(GetDlgItem(dlg, kBtnAllowId), g_show_allowlist_tab ? SW_HIDE : SW_SHOW);
-    ShowWindow(GetDlgItem(dlg, kBtnQuarantineId), g_show_allowlist_tab ? SW_HIDE : SW_SHOW);
-    ShowWindow(GetDlgItem(dlg, kBtnRemoveId), g_show_allowlist_tab ? SW_HIDE : SW_SHOW);
-    ShowWindow(GetDlgItem(dlg, kBtnRevokeId), g_show_allowlist_tab ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(dlg, kBtnAllowId), g_active_tab == 0 ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(dlg, kBtnQuarantineId), g_active_tab == 0 ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(dlg, kBtnRemoveId), g_active_tab == 0 ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(dlg, kBtnRevokeId), g_active_tab == 1 ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(dlg, kBtnRestoreId), g_active_tab == 2 ? SW_SHOW : SW_HIDE);
 
-    if (g_show_allowlist_tab) {
+    if (g_active_tab == 1) {
         for (const auto& ae : g_view.allowlist) {
             g_dialog_allowlist.push_back(ae);
             const std::string short_sha = ae.sha256.size() > 12 ? (ae.sha256.substr(0, 12) + "...") : ae.sha256;
@@ -742,6 +796,34 @@ void populate_findings_list(HWND dlg) {
             SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wl.c_str()));
         }
         if (!g_dialog_allowlist.empty()) SendMessageW(lb, LB_SETCURSEL, 0, 0);
+        return;
+    }
+
+    if (g_active_tab == 2) {
+        for (const auto& qe : g_view.quarantine) {
+            g_dialog_quarantine.push_back(qe);
+            const std::string short_sha = qe.sha256.size() > 12 ? (qe.sha256.substr(0, 12) + "...") : qe.sha256;
+            const std::string line = "[QUARANTÄNE] " + qe.id + " | sha=" + short_sha + " | " + qe.orig_path;
+            const std::wstring wl = widen(line);
+            SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wl.c_str()));
+        }
+        if (!g_dialog_quarantine.empty()) SendMessageW(lb, LB_SETCURSEL, 0, 0);
+        return;
+    }
+
+    if (g_active_tab == 3) {
+        const std::vector<std::string> plines = {
+            "Policy Status  : " + g_view.policy_status_txt,
+            "Policy Version : v" + g_view.policy_version + " (Anti-Rollback aktiv)",
+            "ECDSA Key-ID   : " + g_view.policy_key_id,
+            "Blocked Ports  : [" + g_view.policy_ports + "]",
+            "Blocked IPs    : [" + g_view.policy_ips + "]",
+            "Signierung     : Nur offline per Admin-DPAPI-Key (na_ais_service.exe --sign-policy-ecdsa)"
+        };
+        for (const auto& pl : plines) {
+            const std::wstring wl = widen(pl);
+            SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wl.c_str()));
+        }
         return;
     }
 
@@ -764,11 +846,17 @@ LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE:
             CreateWindowW(L"BUTTON", L"Funde", WS_VISIBLE | WS_CHILD,
-                          16, 12, 120, 26,
+                          16, 12, 110, 26,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnTabFindingsId)), nullptr, nullptr);
             CreateWindowW(L"BUTTON", L"Freigaben (0)", WS_VISIBLE | WS_CHILD,
-                          144, 12, 150, 26,
+                          134, 12, 140, 26,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnTabAllowlistId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Quarantäne (0)", WS_VISIBLE | WS_CHILD,
+                          282, 12, 140, 26,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnTabQuarantineId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Policy (ECDSA)", WS_VISIBLE | WS_CHILD,
+                          430, 12, 140, 26,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnTabPolicyId)), nullptr, nullptr);
             CreateWindowW(L"LISTBOX", nullptr,
                           WS_VISIBLE | WS_CHILD | WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY,
                           16, 46, 788, 270,
@@ -785,6 +873,9 @@ LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             CreateWindowW(L"BUTTON", L"Freigabe widerrufen", WS_CHILD,
                           16, 330, 180, 32,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnRevokeId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Wiederherstellen", WS_CHILD,
+                          16, 330, 180, 32,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnRestoreId)), nullptr, nullptr);
             CreateWindowW(L"BUTTON", L"Schließen", WS_VISIBLE | WS_CHILD,
                           684, 330, 120, 32,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnCloseFindingsId)), nullptr, nullptr);
@@ -800,16 +891,32 @@ LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 DestroyWindow(hwnd);
                 return 0;
             }
-            if (id == kBtnTabFindingsId) {
-                g_show_allowlist_tab = false;
+            if (id == kBtnTabFindingsId || id == kBtnTabAllowlistId ||
+                id == kBtnTabQuarantineId || id == kBtnTabPolicyId) {
+                g_active_tab = (id == kBtnTabFindingsId) ? 0
+                             : (id == kBtnTabAllowlistId) ? 1
+                             : (id == kBtnTabQuarantineId) ? 2 : 3;
                 load_live_state();
                 populate_findings_list(hwnd);
                 return 0;
             }
-            if (id == kBtnTabAllowlistId) {
-                g_show_allowlist_tab = true;
-                load_live_state();
-                populate_findings_list(hwnd);
+            if (id == kBtnRestoreId) {
+                HWND lb = GetDlgItem(hwnd, kListFindingsId);
+                const LRESULT sel = SendMessageW(lb, LB_GETCURSEL, 0, 0);
+                if (sel == LB_ERR || static_cast<std::size_t>(sel) >= g_dialog_quarantine.size()) {
+                    SetDlgItemTextW(hwnd, kLblFindingStatusId, L"Bitte zuerst einen Quarantäne-Eintrag auswählen.");
+                    return 0;
+                }
+                const auto qe = g_dialog_quarantine[static_cast<std::size_t>(sel)];
+                const std::string cmd = "RESTORE|0|0|" + qe.sha256 + "|" + qe.id + "|" + qe.orig_path;
+                bool ok = false;
+                const std::string reply = send_control_command(cmd, ok);
+                const std::wstring status = (ok ? L"[OK] " : L"[FEHLER] ") + widen(reply);
+                SetDlgItemTextW(hwnd, kLblFindingStatusId, status.c_str());
+                if (ok) {
+                    load_live_state();
+                    populate_findings_list(hwnd);
+                }
                 return 0;
             }
             if (id == kBtnRevokeId) {
@@ -915,7 +1022,7 @@ void open_findings_dialog(HWND parent) {
     }
     g_findings_hwnd = CreateWindowW(
         L"NaAisFindingsWnd",
-        L"NA-AIS v1.8.1 — Funde & Freigaben verwalten",
+        L"NA-AIS v1.9.0 — Funde, Freigaben, Quarantäne & Policy",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
         CW_USEDEFAULT, CW_USEDEFAULT, 836, 446,
         parent, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -1013,7 +1120,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
 
     g_hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"NA-AIS v1.8.1 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
+        L"NA-AIS v1.9.0 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
         WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
         nullptr, nullptr, hInst, nullptr);

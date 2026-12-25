@@ -85,6 +85,15 @@ public:
     [[nodiscard]] VaultCheckpoint create_and_save_checkpoint(bool* saved_ok = nullptr) const;
     [[nodiscard]] VaultCheckpoint create_checkpoint() const;
 
+    // Automatic segment rotation (default 0 = disabled; service sets 100 MiB).
+    // Rotated segment keeps intact chain; new active vault starts at seq=1 with a signed
+    // VAULT_ROTATION_ANCHOR record linking prev_segment, prev_seq, and prev_head_hash.
+    void set_max_segment_bytes(std::uint64_t bytes) noexcept;
+    [[nodiscard]] std::uint64_t rotation_count() const noexcept;
+
+    // Exports an HMAC-authenticated checkpoint pin JSON (for off-host/NAS mirroring).
+    [[nodiscard]] bool export_offhost_pin(const std::filesystem::path& pin_path) const;
+
     [[nodiscard]] bool save_jsonl(const std::filesystem::path& path) const;
     [[nodiscard]] static bool append_jsonl_line(const std::filesystem::path& path, const VaultRecord& rec);
 
@@ -120,6 +129,8 @@ private:
     std::vector<VaultRecord> records_;
     std::uint64_t record_count_ = 0;
     std::uint64_t next_seq_ = 1;
+    std::uint64_t max_segment_bytes_ = 0;
+    std::uint64_t rotation_count_ = 0;
     std::string head_hash_hex_;
 };
 
