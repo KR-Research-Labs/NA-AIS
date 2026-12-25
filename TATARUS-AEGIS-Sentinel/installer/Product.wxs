@@ -100,6 +100,21 @@
         <File Id="FileSentinelWatchdog"
               Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_watchdog.exe"
               KeyPath="yes" />
+        <ServiceInstall Id="InstallTatarusAegisWatchdog"
+                        Name="TatarusAegisWatchdog"
+                        DisplayName="TATARUS AEGIS Sentinel Recovery Watchdog"
+                        Description="Independent out-of-process HMAC-authenticated recovery watchdog for TATARUS AEGIS Sentinel"
+                        Type="ownProcess"
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal"
+                        Arguments="--scm --require-hmac --runtime-dir &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\runtime&quot; --stale-ms 15000 --poll-ms 2000" />
+        <ServiceControl Id="ControlTatarusAegisWatchdog"
+                        Name="TatarusAegisWatchdog"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
       </Component>
 
       <Component Id="CmpSentinelTests" Guid="8F41C2A0-11D4-4E8B-9F12-140000000005">

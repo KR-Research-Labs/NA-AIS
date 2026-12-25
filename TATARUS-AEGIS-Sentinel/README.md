@@ -100,12 +100,12 @@ All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu
 - **Noisy Benign Controls:** `0 / 3` false positives across `CTRL-01`, `CTRL-02` (DLL + RDP enum), and `CTRL-03` (USB enum + self-APC).
 - **Cross-OS Payload Integrity:** `6 / 6` transfers verified on Ubuntu WSL 2 via exact nonce + SHA-256.
 - **Automated Test Suites (`v1.6.0`, updated `2026-12-25`):**
-  - `sentinel_tests.exe`: **46 / 46 PASS** (incl. OpenCL RX 6500M `gfx1034`, `diff = 6.5603e-09`, plus `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01`)
+  - `sentinel_tests.exe`: **47 / 47 PASS** (incl. OpenCL RX 6500M `gfx1034`, `diff = 6.5603e-09`, plus `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01`, `CAUSAL-ID-01`)
   - `sentinel_vi_suite.exe`: **12 / 12 PASS** (100 restarts, 10,001 events, key rotation, 4×250 parallel vault writes)
   - `sentinel_real_e2e.exe` & `sentinel_collector.exe --self-test`: **PASS**
   - **Isolated `Protect` validation (`testlab/RUN_ISOLATED_PROTECT_VALIDATION.ps1`):** **4 / 4 PASS** (fail-closed unsigned policy downgrade to `Observe`, signed policy `VALID_AUTHENTICATED` in `Protect`, `sentinel_real_e2e.exe`, `sentinel_watchdog.exe --once` recovery)
-  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.31 MB`, SHA-256 `238efc709937d831160865f79ce19af678f16a1cf1573352275af3278a7eaeee`, incl. `TatarusAegisCollector` SCM service & `sentinel_watchdog.exe`)
-  - **Operational hardening status:** Out-of-process recovery watchdog (`sentinel_watchdog.exe`), mandatory fail-closed HMAC policy in `Protect`/`Containment` mode, isolated `Protect` validation harness, and 168h soak-test harness (`testlab/RUN_SOAK_168H.ps1`) are implemented and verified. Only the real **168-hour continuous soak run** remains `NOT_RUN` (short 15s baseline completed).
+  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.32 MB`, SHA-256 `60e04f2cab34bb29f55589ede68c6fe809ceed45a358b3d4e2a649f4fbedc600`, incl. `TatarusAegisCollector` & `TatarusAegisWatchdog` SCM services)
+  - **Operational hardening status:** Crash-safe write-ahead HMAC-authenticated `suspended_ledger.tsv`, HMAC-authenticated `service_heartbeat.txt`, automatic `TatarusAegisWatchdog` SCM service (`--require-hmac`), identity-bound RWX external-access correlation (`target_ct` + `source_pid`/`source_proc`, `CAUSAL-ID-01`), and mandatory fail-closed HMAC policy in `Protect`/`Containment` mode are implemented and verified. Only the real **168-hour continuous soak run** remains to be completed.
 
 ---
 

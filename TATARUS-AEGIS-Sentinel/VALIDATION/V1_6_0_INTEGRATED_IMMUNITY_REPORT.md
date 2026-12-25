@@ -3,7 +3,7 @@
 **Datum:** 2026-12-25 (Aktualisiert nach allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **Zielplattform:** Windows 11 x64 (`C++23`, MSVC `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,31 MB`, SHA-256 `238efc709937d831160865f79ce19af678f16a1cf1573352275af3278a7eaeee`)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,32 MB`, SHA-256 `60e04f2cab34bb29f55589ede68c6fe809ceed45a358b3d4e2a649f4fbedc600`)  
 **GitHub-Release:** `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
@@ -25,7 +25,7 @@ Version 1.6.0 ersetzt die frühere Einzeldatei-Einbindung durch die **vollständ
 | Testsuite | Ergebnis |
 |---|---|
 | `tatarus_sdk_integration_test` | **`PASS`** (`obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `snapshot_roundtrip=OK`) |
-| `sentinel_tests` | **`46 / 46 PASS`** (inkl. `OpenCL GPU gfx1034`, `IMPACT-01/02`, `SYSMON-01/02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01`) |
+| `sentinel_tests` | **`47 / 47 PASS`** (inkl. `OpenCL GPU gfx1034`, `IMPACT-01/02`, `SYSMON-01/02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01`, `CAUSAL-ID-01`) |
 | `sentinel_vi_suite` | **`12 / 12 PASS`** |
 | `sentinel_real_e2e` | **`PASS`** (reale Loopback-Erfassung → `BlockNetwork` + Vault-Prüfung + WAL-Recovery) |
 | `sentinel_collector --self-test` | **`PASS`** |

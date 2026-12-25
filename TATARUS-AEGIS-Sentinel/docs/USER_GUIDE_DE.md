@@ -8,7 +8,7 @@ In einer **als Administrator gestarteten PowerShell (`pwsh`)** (empfohlener Erst
 pwsh -NoProfile -ExecutionPolicy Bypass -File "H:\AI_Secure\TATARUS-AEGIS-Sentinel\installer\INSTALL_SENTINEL.ps1" -Mode Observe -InstallSysmon
 ```
 
-Alternativ direkt per WiX-MSI (`release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi`, Standardmodus **`Observe`**, `1,31 MB`, SHA-256 `238efc709937d831160865f79ce19af678f16a1cf1573352275af3278a7eaeee`) oder portabel über `release\TATARUS-AEGIS-Sentinel-1.6.0-Windows-x64.zip` (`START_OBSERVE.cmd`, `START_PROTECT.cmd`, `START_GUI.cmd`).
+Alternativ direkt per WiX-MSI (`release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi`, Standardmodus **`Observe`**, `1,32 MB`, SHA-256 `60e04f2cab34bb29f55589ede68c6fe809ceed45a358b3d4e2a649f4fbedc600`, inkl. `TatarusAegisCollector` & `TatarusAegisWatchdog`) oder portabel über `release\TATARUS-AEGIS-Sentinel-1.6.0-Windows-x64.zip` (`START_OBSERVE.cmd`, `START_PROTECT.cmd`, `START_GUI.cmd`).
 
 ## 2. Live-Status prüfen
 

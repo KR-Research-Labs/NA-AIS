@@ -355,10 +355,25 @@ EnforcementResult EnforcementEngine::suspend_process(const ProcessIdentity& expe
         return res;
     }
 
+    // Write-ahead durable recovery ledger BEFORE NtSuspendProcess (fail-closed: never suspend
+    // a process unless its exact PID+creation_time_ft is already persisted for the watchdog).
+    suspended_procs_[pid] = live;
+    if (!persist_suspended_ledger_locked()) {
+        suspended_procs_.erase(pid);
+        CloseHandle(h);
+        res.executed_action = PolicyAction::Alert;
+        res.action_state = ActionState::Failed;
+        res.outcome = EnforcementOutcome::BlockedBySafetyGuard;
+        res.detail = "Write-ahead suspended_ledger.tsv persistence failed; aborted suspend safely";
+        return res;
+    }
+
     res.action_state = ActionState::ExecutionPending;
     const LONG status = fn(h);
     CloseHandle(h);
     if (status != 0) {
+        suspended_procs_.erase(pid);
+        (void)persist_suspended_ledger_locked();
         res.win32_error = static_cast<std::uint32_t>(status);
         res.executed_action = PolicyAction::Alert;
         res.action_state = ActionState::Failed;
@@ -367,8 +382,6 @@ EnforcementResult EnforcementEngine::suspend_process(const ProcessIdentity& expe
         return res;
     }
 
-    suspended_procs_[pid] = live;
-    (void)persist_suspended_ledger_locked();
     res.executed_action = PolicyAction::ContainProcess;
     res.action_state = ActionState::Verified;
     res.outcome = EnforcementOutcome::Succeeded;
@@ -900,7 +913,18 @@ bool EnforcementEngine::persist_suspended_ledger_locked() const noexcept {
         const std::uint64_t now_ms = clock::now_unix_ms();
         std::ostringstream oss;
         for (const auto& [pid, id] : suspended_procs_) {
-            oss << pid << "\t" << id.creation_time_ft << "\t" << now_ms << "\n";
+            const std::string body = std::to_string(pid) + "\t" +
+                                     std::to_string(id.creation_time_ft) + "\t" +
+                                     std::to_string(now_ms);
+            Sha256Digest mac{};
+            if (!crypto::hmac_sha256(
+                    hmac_key_,
+                    std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+                    mac)) {
+                CloseHandle(h);
+                return false;
+            }
+            oss << body << "\t" << crypto::to_hex(mac) << "\n";
         }
         const std::string data = oss.str();
         DWORD written = 0;

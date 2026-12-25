@@ -62,10 +62,26 @@ public:
         bool recent_external_access) noexcept;
 
     // Live cross-process memory-access correlation (fed by Sysmon EID 8 / EID 10 events).
-    void record_external_mem_access(std::uint32_t target_pid, std::uint64_t ts_ms) noexcept;
+    struct ExternalAccessRecord final {
+        std::uint64_t timestamp_ms = 0;
+        std::uint32_t source_pid = 0;
+        std::string source_proc;
+        std::uint64_t target_creation_time_ft = 0;
+    };
+    void record_external_mem_access(std::uint32_t target_pid,
+                                    std::uint64_t ts_ms,
+                                    std::uint32_t source_pid = 0,
+                                    std::string source_proc = {},
+                                    std::uint64_t target_creation_time_ft = 0) noexcept;
     [[nodiscard]] bool has_recent_external_mem_access(std::uint32_t target_pid,
                                                       std::uint64_t now_ms,
-                                                      std::uint64_t window_ms = 10000ULL) const noexcept;
+                                                      std::uint64_t window_ms = 10000ULL,
+                                                      std::uint64_t target_creation_time_ft = 0) const noexcept;
+    [[nodiscard]] bool query_recent_external_mem_access(std::uint32_t target_pid,
+                                                        std::uint64_t target_creation_time_ft,
+                                                        std::uint64_t now_ms,
+                                                        ExternalAccessRecord& out,
+                                                        std::uint64_t window_ms = 10000ULL) const noexcept;
 
     // Optional: authorize a device instance ID or maintenance window note.
     void set_maintenance_window_active(bool active) noexcept { maintenance_window_ = active; }
@@ -102,7 +118,7 @@ private:
     std::unordered_map<std::string, std::unordered_map<std::uint64_t, RwxRegionInfo>> rwx_snapshots_;
     std::unordered_set<std::string> rwx_baselined_;
     mutable std::mutex ext_access_mu_;
-    std::unordered_map<std::uint32_t, std::uint64_t> recent_external_access_ms_;
+    std::unordered_map<std::uint32_t, ExternalAccessRecord> recent_external_access_;
     std::array<SensorStatusSnapshot, static_cast<std::size_t>(SensorId::Count)> statuses_{};
 
     std::filesystem::path self_exe_path_;

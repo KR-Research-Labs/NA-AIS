@@ -344,30 +344,58 @@ RwxDeltaResult WindowsSensorSuite::classify_rwx_delta(
     return res;
 }
 
-void WindowsSensorSuite::record_external_mem_access(std::uint32_t target_pid, std::uint64_t ts_ms) noexcept {
+void WindowsSensorSuite::record_external_mem_access(std::uint32_t target_pid,
+                                                    std::uint64_t ts_ms,
+                                                    std::uint32_t source_pid,
+                                                    std::string source_proc,
+                                                    std::uint64_t target_creation_time_ft) noexcept {
     if (target_pid == 0) return;
     try {
         std::lock_guard<std::mutex> lock(ext_access_mu_);
-        if (recent_external_access_ms_.size() > 2048) {
-            recent_external_access_ms_.clear();
+        if (recent_external_access_.size() > 2048) {
+            recent_external_access_.clear();
         }
-        auto& prev = recent_external_access_ms_[target_pid];
-        if (ts_ms >= prev) prev = ts_ms;
+        auto& prev = recent_external_access_[target_pid];
+        if (ts_ms >= prev.timestamp_ms) {
+            prev.timestamp_ms = ts_ms;
+            prev.source_pid = source_pid;
+            prev.source_proc = std::move(source_proc);
+            prev.target_creation_time_ft = target_creation_time_ft;
+        }
     } catch (...) {}
+}
+
+bool WindowsSensorSuite::query_recent_external_mem_access(std::uint32_t target_pid,
+                                                          std::uint64_t target_creation_time_ft,
+                                                          std::uint64_t now_ms,
+                                                          ExternalAccessRecord& out,
+                                                          std::uint64_t window_ms) const noexcept {
+    out = ExternalAccessRecord{};
+    if (target_pid == 0) return false;
+    try {
+        std::lock_guard<std::mutex> lock(ext_access_mu_);
+        const auto it = recent_external_access_.find(target_pid);
+        if (it == recent_external_access_.end()) return false;
+        const auto& rec = it->second;
+        if (now_ms < rec.timestamp_ms || (now_ms - rec.timestamp_ms) > window_ms) return false;
+        // Reject PID reuse when both creation times are known and differ.
+        if (rec.target_creation_time_ft != 0 && target_creation_time_ft != 0 &&
+            rec.target_creation_time_ft != target_creation_time_ft) {
+            return false;
+        }
+        out = rec;
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 bool WindowsSensorSuite::has_recent_external_mem_access(std::uint32_t target_pid,
                                                         std::uint64_t now_ms,
-                                                        std::uint64_t window_ms) const noexcept {
-    if (target_pid == 0) return false;
-    try {
-        std::lock_guard<std::mutex> lock(ext_access_mu_);
-        const auto it = recent_external_access_ms_.find(target_pid);
-        if (it == recent_external_access_ms_.end()) return false;
-        return (now_ms >= it->second) && ((now_ms - it->second) <= window_ms);
-    } catch (...) {
-        return false;
-    }
+                                                        std::uint64_t window_ms,
+                                                        std::uint64_t target_creation_time_ft) const noexcept {
+    ExternalAccessRecord rec;
+    return query_recent_external_mem_access(target_pid, target_creation_time_ft, now_ms, rec, window_ms);
 }
 
 void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
@@ -429,7 +457,9 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
         const std::string pkey = std::to_string(proc.pid) + ":" + std::to_string(proc.creation_time_ft);
         auto& prev_regions = rwx_snapshots_[pkey];
         const bool had_baseline = (rwx_baselined_.find(pkey) != rwx_baselined_.end());
-        const bool ext_access = has_recent_external_mem_access(proc.pid, snap.timestamp_unix_ms);
+        ExternalAccessRecord ext_rec;
+        const bool ext_access = query_recent_external_mem_access(
+            proc.pid, proc.creation_time_ft, snap.timestamp_unix_ms, ext_rec);
         const RwxDeltaResult delta = classify_rwx_delta(prev_regions, curr_regions, ext_access);
 
         // Compute lightweight FNV-1a 4KB fingerprint ONLY for newly appeared or protection-changed regions
@@ -488,9 +518,17 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
             ev.source_api = "VirtualQueryEx+DeltaTracker (User-Mode RoundRobin)";
 
             if (delta.cross_process_impact && had_baseline) {
-                // Correlated live external EID 8/10 write/thread handle + new/changed RWX region!
+                // Correlated live external EID 8/10 write/thread handle + new/changed RWX region,
+                // bound to target PID+creation_time_ft and preserving directed source attribution.
                 ev.is_impact_evidence = true;
-                ev.detail = "Cross-process RWX impact correlated: prot_changed=" + std::to_string(delta.prot_changed) +
+                ev.target_pid = proc.pid;
+                const std::string src_label = (ext_rec.source_pid != 0)
+                    ? (std::to_string(ext_rec.source_pid) + ":" + (ext_rec.source_proc.empty() ? "unknown" : ext_rec.source_proc))
+                    : "external";
+                ev.causal_edge = "rwx_impact:" + src_label + "->" + std::to_string(proc.pid) + ":" + proc.name;
+                ev.detail = "Cross-process RWX impact correlated: src=" + src_label +
+                            " dst=" + std::to_string(proc.pid) + ":" + proc.name +
+                            " prot_changed=" + std::to_string(delta.prot_changed) +
                             " new=" + std::to_string(delta.new_regions) +
                             " total=" + std::to_string(delta.total_rwx) +
                             (sample_hash_for_log ? (" fp=" + std::to_string(sample_hash_for_log)) : "");

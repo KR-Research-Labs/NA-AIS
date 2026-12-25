@@ -11,7 +11,7 @@ Alle Befehle in dieser Datei sind für **Windows PowerShell 5.1** (`powershell.e
 
 ### Status aller zugehörigen Dienste anzeigen *(ohne Admin lesbar)*
 ```powershell
-Get-Service -Name TatarusAegisSentinel, TatarusAegisCollector, sysmon64 -ErrorAction SilentlyContinue |
+Get-Service -Name TatarusAegisSentinel, TatarusAegisCollector, TatarusAegisWatchdog, sysmon64 -ErrorAction SilentlyContinue |
   Format-Table Name, Status, StartType -AutoSize
 ```
 Zeigt den aktuellen Zustand (`Running`/`Stopped`) und den Starttyp (`Automatic`/`Manual`) des Hauptdienstes, des Evidence-Collectors und von Sysmon.

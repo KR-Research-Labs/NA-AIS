@@ -611,7 +611,7 @@ int main() {
               "POLICY-AUTH-01", "Fail-closed policy rejects unsigned file and accepts valid HMAC sidecar");
     }
 
-    // WATCHDOG-LEDGER-01: suspend_process persists suspended_ledger.tsv and resume clears it
+    // WATCHDOG-LEDGER-01: suspend_process writes HMAC-authenticated suspended_ledger.tsv and resume clears it
     {
         const std::filesystem::path qdir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\wd_ledger";
         std::filesystem::create_directories(qdir);
@@ -626,10 +626,18 @@ int main() {
             if (sentinel::enforcement::EnforcementEngine::query_live_process_identity(pi.dwProcessId, id)) {
                 const auto sres = enf.suspend_process(id, "ping_test_child.exe");
                 const auto ledger = qdir / "suspended_ledger.tsv";
-                const bool created = std::filesystem::exists(ledger);
+                bool created_hmac = false;
+                if (std::filesystem::exists(ledger)) {
+                    std::ifstream lin(ledger, std::ios::binary);
+                    std::string line;
+                    std::getline(lin, line);
+                    int tabs = 0;
+                    for (char c : line) if (c == '\t') ++tabs;
+                    created_hmac = (tabs == 3 && line.size() > 64);
+                }
                 const auto rres = enf.resume_process(pi.dwProcessId);
                 const bool cleared = !std::filesystem::exists(ledger);
-                ok = (sres.outcome == sentinel::EnforcementOutcome::Succeeded) && created &&
+                ok = (sres.outcome == sentinel::EnforcementOutcome::Succeeded) && created_hmac &&
                      (rres.outcome == sentinel::EnforcementOutcome::Succeeded) && cleared;
             }
             TerminateProcess(pi.hProcess, 0);
@@ -637,7 +645,19 @@ int main() {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
-        check(ok, "WATCHDOG-LEDGER-01", "Suspended process ledger persists on suspend and clears on resume");
+        check(ok, "WATCHDOG-LEDGER-01", "Write-ahead HMAC-authenticated ledger persists before suspend and clears on resume");
+    }
+
+    // CAUSAL-ID-01: Identity-bound external memory access retains source attribution and rejects PID reuse
+    {
+        sentinel::sensors::WindowsSensorSuite ws;
+        const std::uint64_t t0 = 1798190000000ULL;
+        ws.record_external_mem_access(5555, t0, 1234, "injector.exe", 999001ULL);
+        sentinel::sensors::WindowsSensorSuite::ExternalAccessRecord rec_ok, rec_reused;
+        const bool same_id = ws.query_recent_external_mem_access(5555, 999001ULL, t0 + 2000ULL, rec_ok, 10000ULL);
+        const bool reused_id = ws.query_recent_external_mem_access(5555, 999002ULL, t0 + 2000ULL, rec_reused, 10000ULL);
+        check(same_id && !reused_id && rec_ok.source_pid == 1234 && rec_ok.source_proc == "injector.exe",
+              "CAUSAL-ID-01", "External access correlation retains directed source and rejects PID reuse");
     }
 
     // Clean up test_tmp

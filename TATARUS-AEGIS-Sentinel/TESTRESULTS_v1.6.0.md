@@ -3,7 +3,7 @@
 **Datum:** 2026-12-25 (Aktualisierung nach Impact-Gating, allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **System:** Windows 11 x64 (`MSVC`, `C++23`, `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,31 MB`, SHA-256 `238efc709937d831160865f79ce19af678f16a1cf1573352275af3278a7eaeee`)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,32 MB`, SHA-256 `60e04f2cab34bb29f55589ede68c6fe809ceed45a358b3d4e2a649f4fbedc600`)  
 **Früherer GitHub-Release-Stand:** `e673e5f` · `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
@@ -13,7 +13,7 @@
 | Testsuite | Ergebnis | Wichtige Messwerte |
 |---|---|---|
 | `tatarus_sdk_integration_test.exe` | **`PASS`** | `obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `mind_step=2`, `cortex=LOCAL_ZERO_LLM_SHADOW_READY`, `snapshot_roundtrip=OK` |
-| `sentinel_tests.exe` | **`46 / 46 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)` (`diff=6.5603e-09`), `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01` |
+| `sentinel_tests.exe` | **`47 / 47 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)` (`diff=6.5603e-09`), `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01`, `CAUSAL-ID-01` |
 | `sentinel_vi_suite.exe` | **`12 / 12 PASS`** | `100` Restarts / `10.001` Vault-Events, `4×250=1.000` parallel, Transactional Quarantine, PID-Reuse-Schutz |
 | `sentinel_real_e2e.exe` | **`PASS`** | Reale Loopback-TCP-Erfassung → automatische `BlockNetwork`-Entscheidung + Evidence Vault + WAL-Recovery |
 | `sentinel_collector.exe --self-test` | **`PASS`** | `valid_env=1`, `replay_blocked=1`, `bad_hmac_blocked=1` |

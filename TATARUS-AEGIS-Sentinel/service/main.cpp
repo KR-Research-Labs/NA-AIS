@@ -591,12 +591,15 @@ int main(int argc, char* argv[]) {
             while (bus.pop(ev, 0)) {
                 processed_any = true;
                 // Wire live Sysmon EID 8 / non-routine EID 10 into WindowsSensorSuite's RWX delta
-                // correlator so cross_process_impact can fire in live operation.
+                // correlator with source PID/name and target creation_time_ft (prevents PID reuse).
                 if (ev.target_pid != 0 &&
                     (ev.detail.find("CreateRemoteThread") != std::string::npos ||
                      (ev.detail.find("ProcessAccess") != std::string::npos &&
                       ev.detail.find("(Routine)") == std::string::npos))) {
-                    sensors.record_external_mem_access(ev.target_pid, ev.timestamp_unix_ms);
+                    sentinel::ProcessIdentity tgt_id{};
+                    (void)sentinel::enforcement::EnforcementEngine::query_live_process_identity(ev.target_pid, tgt_id);
+                    sensors.record_external_mem_access(
+                        ev.target_pid, ev.timestamp_unix_ms, ev.pid, ev.process_name, tgt_id.creation_time_ft);
                 }
                 const bool is_crit = sentinel::sensors::WindowsSensorSuite::is_critical_windows_process(ev.process_name);
                 const bool degraded = (ev.quality == sentinel::SensorHealth::Error || ev.quality == sentinel::SensorHealth::Unavailable);
@@ -751,19 +754,27 @@ int main(int argc, char* argv[]) {
                 if (!std::filesystem::exists(tmp_path)) { ren_ec.clear(); break; }
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
-            // Write compact atomic heartbeat for out-of-process sentinel_watchdog.exe
+            // Write compact HMAC-authenticated atomic heartbeat for out-of-process sentinel_watchdog.exe
             {
                 sentinel::ProcessIdentity self_id{};
                 (void)sentinel::enforcement::EnforcementEngine::query_live_process_identity(GetCurrentProcessId(), self_id);
+                const std::string hb_body = std::to_string(snap.timestamp_unix_ms) + "|" +
+                                            std::to_string(self_id.pid) + "|" +
+                                            std::to_string(self_id.creation_time_ft) + "|" +
+                                            std::string(sentinel::to_string(mode)) + "|" +
+                                            std::to_string(enforcer.suspended_count());
+                sentinel::Sha256Digest hb_mac{};
+                const bool mac_ok = sentinel::crypto::hmac_sha256(
+                    key_mgr.active_key(),
+                    std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(hb_body.data()), hb_body.size()),
+                    hb_mac);
                 const auto hb_tmp = runtime_dir / "service_heartbeat.txt.tmp";
                 const auto hb_path = runtime_dir / "service_heartbeat.txt";
                 std::ofstream hbout(hb_tmp, std::ios::binary | std::ios::trunc);
                 if (hbout.is_open()) {
-                    hbout << snap.timestamp_unix_ms << "|"
-                          << self_id.pid << "|"
-                          << self_id.creation_time_ft << "|"
-                          << sentinel::to_string(mode) << "|"
-                          << enforcer.suspended_count() << "\n";
+                    hbout << hb_body;
+                    if (mac_ok) hbout << "|" << sentinel::crypto::to_hex(hb_mac);
+                    hbout << "\n";
                     hbout.close();
                     MoveFileExW(hb_tmp.c_str(), hb_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
                 }
