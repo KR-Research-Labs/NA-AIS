@@ -87,6 +87,9 @@ public:
                                                         std::uint32_t src_pid,
                                                         const std::string& call_trace) noexcept;
 
+    // Same-edge deduplication helper for EID 10 ProcessAccess (5000ms window)
+    [[nodiscard]] std::uint32_t record_edge_hit(const std::string& edge_key, std::uint64_t ts_ms) noexcept;
+
 private:
     static std::uint64_t query_live_creation_time_ft(std::uint32_t pid) noexcept;
     static std::string extract_sha256_from_hashes(const std::string& hashes) noexcept;
@@ -95,6 +98,7 @@ private:
     std::unordered_map<std::uint32_t, std::uint64_t> by_pid_;
     std::unordered_map<std::string, std::tuple<bool, bool, bool, std::string>> path_trust_cache_;
     std::unordered_map<std::uint32_t, bool> pid_jit_cache_;
+    std::unordered_map<std::string, std::pair<std::uint64_t, std::uint32_t>> edge_dedup_;
 };
 
 // 3. Converts decoded SysmonEvent into NERVUS-compatible SensoryEvent (NO hard rule overrides!)

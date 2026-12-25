@@ -424,6 +424,22 @@ bool ProcessIdentityResolver::verify_image_trust_offline(const std::string& path
     }
 }
 
+std::uint32_t ProcessIdentityResolver::record_edge_hit(const std::string& edge_key, std::uint64_t ts_ms) noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (edge_dedup_.size() > 4096) edge_dedup_.clear();
+        auto& entry = edge_dedup_[edge_key];
+        if (entry.second > 0 && ts_ms >= entry.first && (ts_ms - entry.first) <= 5000ULL) {
+            ++entry.second;
+            return entry.second;
+        }
+        entry = { ts_ms, 1U };
+        return 1U;
+    } catch (...) {
+        return 1U;
+    }
+}
+
 void ProcessIdentityResolver::mark_jit_runtime(const std::string& guid, std::uint32_t pid) noexcept {
     try {
         std::lock_guard<std::mutex> lock(mu_);
@@ -711,33 +727,39 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             const bool write_or_thread = (mask & (0x0002u | 0x0008u | 0x0020u)) != 0;
             const bool unbacked = has_unbacked_calltrace(sev.call_trace);
             ev.unbacked_calltrace = unbacked;
+            const std::string dedup_key = ev.causal_edge + "|" + sev.granted_access + "|" + (unbacked ? "U" : "B");
+            const std::uint32_t repeat_count = resolver.record_edge_hit(dedup_key, sev.timestamp_unix_ms);
+            const bool is_repeat = (repeat_count > 1);
             if (write_or_thread && unbacked &&
                 ProcessIdentityResolver::is_verified_clr_jit_frame(src.jit_runtime_loaded, src.pid, sev.call_trace)) {
                 // Only downgraded when clr/coreclr is loaded AND the concrete UNKNOWN(<addr>) frame
                 // address is verified in a committed private executable region (never a blanket exemption!).
                 ev.is_impact_evidence = false;
                 ev.detail = "Sysmon EID 10 ProcessAccess (UnbackedCallTrace-JIT): edge=" + ev.causal_edge +
-                            " access=" + sev.granted_access;
-                ev.severity_hint = 0.28;
-                ev.features[1] = 0.44;
-                ev.is_discrete_impulse = true;
+                            " access=" + sev.granted_access +
+                            (is_repeat ? (" repeat=" + std::to_string(repeat_count)) : "");
+                ev.severity_hint = is_repeat ? 0.14 : 0.28;
+                ev.features[1] = is_repeat ? 0.22 : 0.44;
+                ev.is_discrete_impulse = !is_repeat;
             } else if (write_or_thread && unbacked) {
                 // High-signal injection/impact evidence regardless of process name!
                 ev.is_impact_evidence = true;
                 ev.detail = "Sysmon EID 10 ProcessAccess (UnbackedCallTrace): edge=" + ev.causal_edge +
-                            " access=" + sev.granted_access;
-                ev.severity_hint = 0.72;
-                ev.features[1] = 0.90;
-                ev.features[0] = 0.55;
-                ev.is_discrete_impulse = true;
+                            " access=" + sev.granted_access +
+                            (is_repeat ? (" repeat=" + std::to_string(repeat_count)) : "");
+                ev.severity_hint = is_repeat ? 0.42 : 0.72;
+                ev.features[1] = is_repeat ? 0.55 : 0.90;
+                ev.features[0] = is_repeat ? 0.30 : 0.55;
+                ev.is_discrete_impulse = !is_repeat;
             } else if (write_or_thread) {
                 // Capability only (handle mask granted from backed code, no proven mutation/injection).
                 ev.is_impact_evidence = false;
                 ev.detail = "Sysmon EID 10 ProcessAccess (CapabilityOnly): edge=" + ev.causal_edge +
-                            " access=" + sev.granted_access;
-                ev.severity_hint = 0.22;
-                ev.features[1] = 0.38;
-                ev.is_discrete_impulse = true;
+                            " access=" + sev.granted_access +
+                            (is_repeat ? (" repeat=" + std::to_string(repeat_count)) : "");
+                ev.severity_hint = is_repeat ? 0.10 : 0.22;
+                ev.features[1] = is_repeat ? 0.16 : 0.38;
+                ev.is_discrete_impulse = !is_repeat;
             } else {
                 ev.is_impact_evidence = false;
                 ev.detail = "Sysmon EID 10 ProcessAccess (Routine): edge=" + ev.causal_edge +

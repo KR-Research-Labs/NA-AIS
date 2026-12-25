@@ -322,8 +322,34 @@ void WindowsSensorSuite::collect_processes(SensorSnapshot& snap) {
     st.mode_note = "User-Mode Toolhelp32 + CNG SHA-256 + WinVerifyTrust";
 }
 
+RwxDeltaResult WindowsSensorSuite::classify_rwx_delta(
+    const std::unordered_map<std::uint64_t, RwxRegionInfo>& prev,
+    const std::unordered_map<std::uint64_t, RwxRegionInfo>& curr,
+    bool recent_external_access) noexcept {
+    RwxDeltaResult res;
+    res.total_rwx = static_cast<std::uint32_t>(curr.size());
+    for (const auto& [base, info] : curr) {
+        const auto it = prev.find(base);
+        if (it == prev.end()) {
+            ++res.new_regions;
+        } else if (it->second.protect != info.protect) {
+            ++res.prot_changed;
+        } else if (it->second.region_size != info.region_size) {
+            ++res.new_regions;
+        } else {
+            ++res.unchanged;
+        }
+    }
+    res.cross_process_impact = recent_external_access && res.is_state_transition();
+    return res;
+}
+
 void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
     auto& st = statuses_[static_cast<std::size_t>(SensorId::MemoryIntegrity)];
+    // Prune RWX snapshots for exited processes (bounded map, PID-reuse safe via pid:ct key).
+    if (rwx_snapshots_.size() > 512) {
+        rwx_snapshots_.clear();
+    }
     // Fair round-robin scan across all eligible processes (avoids starving later PIDs)
     std::uint32_t scanned = 0;
     std::uint32_t denied = 0;
@@ -345,21 +371,63 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
 
         MEMORY_BASIC_INFORMATION mbi{};
         std::uint8_t* addr = nullptr;
-        std::uint32_t rwx_count = 0;
+        std::unordered_map<std::uint64_t, RwxRegionInfo> curr_regions;
         std::size_t regions_checked = 0;
         while (VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi) && regions_checked < 256) {
             ++regions_checked;
             if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
                 (mbi.Protect == PAGE_EXECUTE_READWRITE || mbi.Protect == PAGE_EXECUTE_WRITECOPY)) {
-                ++rwx_count;
+                RwxRegionInfo ri;
+                ri.base_addr = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(mbi.BaseAddress));
+                ri.region_size = static_cast<std::uint64_t>(mbi.RegionSize);
+                ri.protect = static_cast<std::uint32_t>(mbi.Protect);
+                curr_regions[ri.base_addr] = ri;
             }
             const auto next = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
             if (next <= reinterpret_cast<std::uintptr_t>(addr)) break;
             addr = reinterpret_cast<std::uint8_t*>(next);
         }
-        CloseHandle(h);
 
-        if (rwx_count > 0 && initialized_) {
+        const std::string pkey = std::to_string(proc.pid) + ":" + std::to_string(proc.creation_time_ft);
+        auto& prev_regions = rwx_snapshots_[pkey];
+        const bool had_baseline = !prev_regions.empty();
+        const RwxDeltaResult delta = classify_rwx_delta(prev_regions, curr_regions, false);
+
+        // Compute lightweight FNV-1a 4KB fingerprint ONLY for newly appeared or protection-changed regions
+        std::uint64_t sample_hash_for_log = 0;
+        if (delta.is_state_transition()) {
+            for (auto& [base, info] : curr_regions) {
+                const auto pit = prev_regions.find(base);
+                const bool needs_hash = (pit == prev_regions.end()) ||
+                                        (pit->second.protect != info.protect) ||
+                                        (pit->second.region_size != info.region_size);
+                if (needs_hash) {
+                    std::uint8_t buf[4096]{};
+                    SIZE_T read_bytes = 0;
+                    const SIZE_T to_read = static_cast<SIZE_T>(std::min<std::uint64_t>(info.region_size, sizeof(buf)));
+                    if (to_read > 0 && ReadProcessMemory(h, reinterpret_cast<LPCVOID>(static_cast<std::uintptr_t>(base)),
+                                                         buf, to_read, &read_bytes) && read_bytes > 0) {
+                        std::uint64_t fnv = 14695981039346656037ULL;
+                        for (SIZE_T i = 0; i < read_bytes; ++i) {
+                            fnv ^= buf[i];
+                            fnv *= 1099511628211ULL;
+                        }
+                        info.sample_hash = fnv;
+                        sample_hash_for_log = fnv;
+                    }
+                } else {
+                    info.sample_hash = pit->second.sample_hash;
+                }
+            }
+        }
+        CloseHandle(h);
+        if (curr_regions.empty()) {
+            rwx_snapshots_.erase(pkey);
+        } else {
+            prev_regions = std::move(curr_regions);
+        }
+
+        if (delta.total_rwx > 0 && initialized_) {
             SensoryEvent ev;
             ev.sequence = next_seq_++;
             ev.timestamp_unix_ms = snap.timestamp_unix_ms;
@@ -379,13 +447,27 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
             ev.trusted_publisher = proc.trusted_publisher;
             ev.authorized_by_policy = proc.authorized_by_policy;
             ev.revoked = proc.revoked;
-            ev.source_api = "VirtualQueryEx (User-Mode RoundRobin)";
-            ev.detail = "Private RWX memory regions observed: " + std::to_string(rwx_count);
-            if (proc.signed_trusted && !proc.revoked) {
-                ev.severity_hint = std::min(0.15, 0.04 + 0.02 * static_cast<double>(rwx_count));
-                ev.is_discrete_impulse = false;
+            ev.source_api = "VirtualQueryEx+DeltaTracker (User-Mode RoundRobin)";
+
+            if (delta.prot_changed > 0) {
+                ev.detail = "Private RWX protection changed: changed=" + std::to_string(delta.prot_changed) +
+                            " new=" + std::to_string(delta.new_regions) +
+                            " total=" + std::to_string(delta.total_rwx) +
+                            (sample_hash_for_log ? (" fp=" + std::to_string(sample_hash_for_log)) : "");
+                ev.severity_hint = std::min(0.90, 0.45 + 0.12 * static_cast<double>(delta.prot_changed));
+                ev.is_discrete_impulse = true;
+            } else if (delta.new_regions > 0 && had_baseline) {
+                ev.detail = "New private RWX memory region(s): new=" + std::to_string(delta.new_regions) +
+                            " total=" + std::to_string(delta.total_rwx) +
+                            (sample_hash_for_log ? (" fp=" + std::to_string(sample_hash_for_log)) : "");
+                ev.severity_hint = std::min(0.85, 0.35 + 0.12 * static_cast<double>(delta.new_regions));
+                ev.is_discrete_impulse = true;
             } else {
-                ev.severity_hint = std::min(1.0, 0.30 + 0.12 * static_cast<double>(rwx_count));
+                // Unchanged existing region (or initial baseline): continuous observation ONLY,
+                // never escalates by mere repetition!
+                ev.detail = "Private RWX regions unchanged: " + std::to_string(delta.total_rwx);
+                ev.severity_hint = std::min(0.12, 0.03 + 0.015 * static_cast<double>(delta.total_rwx));
+                ev.is_discrete_impulse = false;
             }
             ev.features[1] = ev.severity_hint;
             snap.new_events.push_back(std::move(ev));
@@ -397,7 +479,7 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
 
     st.health = (scanned > 0) ? SensorHealth::Active : SensorHealth::Degraded;
     st.last_update_ms = snap.timestamp_unix_ms;
-    st.mode_note = "User-Mode VirtualQueryEx (" + std::to_string(scanned) + " scanned, " +
+    st.mode_note = "User-Mode VirtualQueryEx+DeltaTracker (" + std::to_string(scanned) + " scanned, " +
                    std::to_string(denied) + " access-denied)";
 }
 

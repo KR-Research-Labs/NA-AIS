@@ -531,6 +531,43 @@ int main() {
               "CIRCUIT-01", "Circuit breaker trips after 3 actions/min, triggers rollback, and falls back to Alert");
     }
 
+    // RWX-DELTA-01: State vs. transition classifier (unchanged vs new vs protection change vs external impact)
+    {
+        std::unordered_map<std::uint64_t, sentinel::sensors::RwxRegionInfo> prev, curr_same, curr_new, curr_prot;
+        prev[0x1000] = { 0x1000, 4096, 0x40, 0xAA }; // PAGE_EXECUTE_READWRITE
+        curr_same[0x1000] = { 0x1000, 4096, 0x40, 0xAA };
+        curr_new[0x1000] = { 0x1000, 4096, 0x40, 0xAA };
+        curr_new[0x2000] = { 0x2000, 8192, 0x40, 0xBB };
+        curr_prot[0x1000] = { 0x1000, 4096, 0x20, 0xAA }; // protection changed!
+
+        const auto d_same = sentinel::sensors::WindowsSensorSuite::classify_rwx_delta(prev, curr_same, false);
+        const auto d_new = sentinel::sensors::WindowsSensorSuite::classify_rwx_delta(prev, curr_new, false);
+        const auto d_prot = sentinel::sensors::WindowsSensorSuite::classify_rwx_delta(prev, curr_prot, true);
+        check(d_same.unchanged == 1 && !d_same.is_state_transition() &&
+                  d_new.new_regions == 1 && d_new.is_state_transition() && !d_new.cross_process_impact &&
+                  d_prot.prot_changed == 1 && d_prot.is_state_transition() && d_prot.cross_process_impact,
+              "RWX-DELTA-01", "RWX delta separates unchanged state, new region, protection change, and cross-process impact");
+    }
+
+    // EDGE-DEDUP-01: Same-edge EID 10 deduplication within 5s window
+    {
+        sentinel::sensors::ProcessIdentityResolver ed_res;
+        sentinel::sensors::SysmonEvent e10;
+        (void)sentinel::sensors::SysmonEventDecoder::decode_xml(
+            L"<Event><System><EventID>10</EventID></System><EventData>"
+            L"<Data Name='SourceProcessId'>1111</Data>"
+            L"<Data Name='SourceImage'>C:\\Windows\\System32\\svchost.exe</Data>"
+            L"<Data Name='TargetProcessId'>2222</Data>"
+            L"<Data Name='TargetImage'>C:\\Windows\\explorer.exe</Data>"
+            L"<Data Name='GrantedAccess'>0x1fffff</Data>"
+            L"</EventData></Event>", e10);
+        const auto first = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(e10, ed_res, 1);
+        const auto second = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(e10, ed_res, 2);
+        check(first.is_discrete_impulse && !second.is_discrete_impulse &&
+                  second.detail.find("repeat=2") != std::string::npos,
+              "EDGE-DEDUP-01", "Identical EID 10 edge within 5s deduplicates impulse and records repeat count");
+    }
+
     // Clean up test_tmp
     std::error_code ec;
     std::filesystem::remove_all("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp", ec);

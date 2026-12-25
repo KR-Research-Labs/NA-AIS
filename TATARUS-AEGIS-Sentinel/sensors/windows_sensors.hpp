@@ -12,6 +12,22 @@
 
 namespace sentinel::sensors {
 
+struct RwxRegionInfo final {
+    std::uint64_t base_addr = 0;
+    std::uint64_t region_size = 0;
+    std::uint32_t protect = 0;
+    std::uint64_t sample_hash = 0; // FNV-1a 64-bit fingerprint of first <=4KB (computed only on transition)
+};
+
+struct RwxDeltaResult final {
+    std::uint32_t total_rwx = 0;
+    std::uint32_t unchanged = 0;
+    std::uint32_t new_regions = 0;
+    std::uint32_t prot_changed = 0;
+    bool cross_process_impact = false;
+    bool is_state_transition() const noexcept { return new_regions > 0 || prot_changed > 0; }
+};
+
 struct SensorSnapshot final {
     std::uint64_t timestamp_unix_ms = 0;
     std::uint64_t monotonic_ns = 0;
@@ -37,6 +53,12 @@ public:
 
     // Returns true if the given process name is a protected critical Windows process.
     [[nodiscard]] static bool is_critical_windows_process(std::string_view name) noexcept;
+
+    // Pure state-delta classifier comparing previous vs. current private RWX regions for one PID+CT.
+    [[nodiscard]] static RwxDeltaResult classify_rwx_delta(
+        const std::unordered_map<std::uint64_t, RwxRegionInfo>& prev,
+        const std::unordered_map<std::uint64_t, RwxRegionInfo>& curr,
+        bool recent_external_access) noexcept;
 
     // Optional: authorize a device instance ID or maintenance window note.
     void set_maintenance_window_active(bool active) noexcept { maintenance_window_ = active; }
@@ -67,6 +89,8 @@ private:
     std::unordered_map<std::string, std::uint64_t> conn_counts_;
     std::unordered_map<std::string, std::string> file_hash_cache_;
     std::unordered_map<std::string, bool> file_sig_cache_;
+    // Bounded per-(pid:creation_time_ft) RWX region snapshot cache for state-delta detection
+    std::unordered_map<std::string, std::unordered_map<std::uint64_t, RwxRegionInfo>> rwx_snapshots_;
     std::array<SensorStatusSnapshot, static_cast<std::size_t>(SensorId::Count)> statuses_{};
 
     std::filesystem::path self_exe_path_;

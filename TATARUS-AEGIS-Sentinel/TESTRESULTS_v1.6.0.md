@@ -3,7 +3,7 @@
 **Datum:** 2026-12-25 (Aktualisierung nach Impact-Gating, allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **System:** Windows 11 x64 (`MSVC`, `C++23`, `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,25 MB`, SHA-256 `d570c08b35e346b93dfb2f19198ba76bb1e07c95315ad6200f2655d1f1a067ac`)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,25 MB`, SHA-256 `9c5397bd49b757217f67a1f2229db42ee9b7bffd88eabfc493d1e33e611357d3`)  
 **Früherer GitHub-Release-Stand:** `e673e5f` · `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
@@ -13,7 +13,7 @@
 | Testsuite | Ergebnis | Wichtige Messwerte |
 |---|---|---|
 | `tatarus_sdk_integration_test.exe` | **`PASS`** | `obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `mind_step=2`, `cortex=LOCAL_ZERO_LLM_SHADOW_READY`, `snapshot_roundtrip=OK` |
-| `sentinel_tests.exe` | **`41 / 41 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)` (`diff=6.5603e-09`), `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01` |
+| `sentinel_tests.exe` | **`43 / 43 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)` (`diff=6.5603e-09`), `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `EDGE-DEDUP-01` |
 | `sentinel_vi_suite.exe` | **`12 / 12 PASS`** | `100` Restarts / `10.001` Vault-Events, `4×250=1.000` parallel, Transactional Quarantine, PID-Reuse-Schutz |
 | `sentinel_real_e2e.exe` | **`PASS`** | Reale Loopback-TCP-Erfassung → automatische `BlockNetwork`-Entscheidung + Evidence Vault + WAL-Recovery |
 | `sentinel_collector.exe --self-test` | **`PASS`** | `valid_env=1`, `replay_blocked=1`, `bad_hmac_blocked=1` |
@@ -117,6 +117,7 @@ TACMR_Saved=true | SDK_Saved=true | RAM_KB=18744 (18.30 MiB) | ExitCode=0
 - **Safety-Fix (`SAFE-01`):** `EID 23/26 FileDelete` werden nicht mehr als `SensorId::Tamper` / `MutationKind::recovery_tamper` an den Ransomware-Detektor übergeben; `EID 26` ist in `sysmon_sentinel_config.xml` standardmäßig aus.
 - **Strukturelle Registry-Präzision (`REG-01`):** Unter `Services\` gelten nur `EID 13 (SetValue)` auf `\ImagePath`, `\ServiceDll`, `\Start`, `\FailureCommand` als Persistenz-Impact – keine `\State\`-, `\Diag\`- oder `Tcpip\Parameters`-`CreateKey`-Events.
 - **Frische Live-Installation (`25.12.2026 06:50`, `Observe`-Modus):** Live **`trust=TRUSTED_PUBLISHER`** auf Sysmon-Events bestätigt (`OmenCommandCenterBackground.exe -> sentinel_gui.exe` / `Explorer.EXE`, `UnbackedCallTrace`), **`0×`** Registry-/Temp-/FileDelete-Fehlalarme, durchgehend `DRY_RUN_OBSERVE`.
+- **Zustands-Delta & Deduplizierung (`43/43`):** RWX-Delta-Tracker (`unchanged` vs. `new` vs. `protection_changed` vs. `cross_process_impact`) inkl. 4-KB-FNV1a-Fingerprint nur bei Zustandsänderung (`RWX-DELTA-01`) sowie `EID 10`-Same-Edge-Deduplizierung im 5-s-Fenster (`EDGE-DEDUP-01`).
 - **Härtungspaket (41/41):** Gemeinsamer Offline-Trust-Verifier (`WinVerifyTrust` + `CryptCATAdmin`) für Sysmon **und** RWX-Polling (`TRUST-01`, `TRUST-SYNC-01`), speicherbereichsgenaue CLR/JIT-Validierung per `VirtualQueryEx` ohne Pauschalausnahme (`JIT-01`), atomare Checkpoints + Auto-Recovery + `dwServiceSpecificExitCode` (`VAULT-CP-01`), Circuit-Breaker **inkl. automatischem Rollback** suspendierter Prozesse (`CIRCUIT-01`), Multi-Stage-Kill-Chain (`MULTISTAGE-01`) sowie `installer/SIGN_BINARIES.ps1`.
 - **Explizit offen (noch kein produktiver Nachweis):**
   - **Verpflichtend authentifizierte Policy (Fail-Closed):** HMAC-Signier-/Prüf-CLI (`--sign-policy`/`--verify-policy`) existiert in `service/main.cpp`; der Pilotmodus akzeptiert jedoch weiterhin unsignierte Policies (`VALID_UNAUTHENTICATED_PILOT`).
