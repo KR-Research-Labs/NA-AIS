@@ -242,6 +242,33 @@ void WindowsSensorSuite::collect_processes(SensorSnapshot& snap) {
                     CloseHandle(proc);
                 }
 
+                // Always populate TrustStatus even on the initial snapshot (initialized_ == false),
+                // so pre-existing processes NEVER stay stuck at trust=UNKNOWN in polling sensors!
+                rec.is_signed = rec.signed_trusted;
+                rec.signature_valid = rec.signed_trusted;
+                rec.trusted_publisher = rec.signed_trusted;
+                {
+                    const std::string low_name = to_lower(rec.name);
+                    const bool is_remote_tool =
+                        (low_name == "mstsc.exe" || low_name == "teamviewer.exe" ||
+                         low_name == "anydesk.exe" || low_name == "rustdesk.exe" ||
+                         low_name == "vncserver.exe");
+                    rec.authorized_by_policy = rec.critical_system || (is_remote_tool && maintenance_window_);
+                    rec.behavior_validated = false;
+                    rec.revoked = false;
+                    if (rec.authorized_by_policy) {
+                        rec.trust_status = TrustStatus::AuthorizedContext;
+                    } else if (rec.trusted_publisher) {
+                        rec.trust_status = TrustStatus::TrustedPublisher;
+                    } else if (rec.signature_valid) {
+                        rec.trust_status = TrustStatus::SignatureValid;
+                    } else if (rec.is_signed) {
+                        rec.trust_status = TrustStatus::Signed;
+                    } else {
+                        rec.trust_status = TrustStatus::Unknown;
+                    }
+                }
+
                 if (initialized_) {
                     SensoryEvent ev;
                     ev.sequence = next_seq_++;
@@ -258,37 +285,15 @@ void WindowsSensorSuite::collect_processes(SensorSnapshot& snap) {
                     ev.user_context = rec.user;
                     ev.sha256_hex = rec.sha256_hex;
                     ev.elevated = rec.elevated;
-                    // Strict 7-state TrustStatus separation (signature NEVER implies authorization!)
-                    ev.is_signed = rec.signed_trusted;
-                    ev.signature_valid = rec.signed_trusted;
-                    ev.trusted_publisher = rec.signed_trusted;
-                    const std::string low_name = to_lower(rec.name);
-                    const bool is_remote_tool =
-                        (low_name == "mstsc.exe" || low_name == "teamviewer.exe" ||
-                         low_name == "anydesk.exe" || low_name == "rustdesk.exe" ||
-                         low_name == "vncserver.exe");
-                    ev.authorized_by_policy = rec.critical_system || (is_remote_tool && maintenance_window_);
-                    ev.behavior_validated = false;
-                    ev.revoked = false;
-                    if (ev.authorized_by_policy) {
-                        ev.trust_status = TrustStatus::AuthorizedContext;
-                    } else if (ev.trusted_publisher) {
-                        ev.trust_status = TrustStatus::TrustedPublisher;
-                    } else if (ev.signature_valid) {
-                        ev.trust_status = TrustStatus::SignatureValid;
-                    } else if (ev.is_signed) {
-                        ev.trust_status = TrustStatus::Signed;
-                    } else {
-                        ev.trust_status = TrustStatus::Unknown;
-                    }
+                    ev.is_signed = rec.is_signed;
+                    ev.signature_valid = rec.signature_valid;
+                    ev.trusted_publisher = rec.trusted_publisher;
+                    ev.authorized_by_policy = rec.authorized_by_policy;
+                    ev.behavior_validated = rec.behavior_validated;
+                    ev.revoked = rec.revoked;
+                    ev.trust_status = rec.trust_status;
                     ev.signed_trusted = rec.signed_trusted;
                     ev.authorized_context = ev.authorized_by_policy && !ev.revoked;
-                    rec.is_signed = ev.is_signed;
-                    rec.signature_valid = ev.signature_valid;
-                    rec.trusted_publisher = ev.trusted_publisher;
-                    rec.authorized_by_policy = ev.authorized_by_policy;
-                    rec.behavior_validated = ev.behavior_validated;
-                    rec.trust_status = ev.trust_status;
                     ev.source_api = "Toolhelp32+GetProcessTimes+WinVerifyTrust";
                     ev.detail = "Process started: " + rec.name;
                     const double unsigned_f = rec.signed_trusted ? 0.05 : 0.40;
