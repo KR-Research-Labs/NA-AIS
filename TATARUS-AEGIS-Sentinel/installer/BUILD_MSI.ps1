@@ -8,7 +8,7 @@ if (-not (Test-Path $wixExe)) {
 
 $wxsPath = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\installer\Product.wxs'
 $outDir  = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release'
-$msiPath = Join-Path $outDir 'NA-AIS-1.7.3-x64.msi'
+$msiPath = Join-Path $outDir 'NA-AIS-1.7.4-x64.msi'
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 if (Test-Path $msiPath) { Remove-Item -Force $msiPath }
