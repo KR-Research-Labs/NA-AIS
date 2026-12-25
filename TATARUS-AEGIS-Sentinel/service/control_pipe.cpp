@@ -56,6 +56,7 @@ const char* to_string(ControlAction action) noexcept {
     switch (action) {
         case ControlAction::Ping: return "PING";
         case ControlAction::Allow: return "ALLOW";
+        case ControlAction::Revoke: return "REVOKE";
         case ControlAction::Quarantine: return "QUARANTINE";
         case ControlAction::Remove: return "REMOVE";
         case ControlAction::Resume: return "RESUME";
@@ -110,6 +111,7 @@ bool parse_control_request(const std::string& raw_line,
     }
 
     if (act == "ALLOW") out.action = ControlAction::Allow;
+    else if (act == "REVOKE") out.action = ControlAction::Revoke;
     else if (act == "QUARANTINE") out.action = ControlAction::Quarantine;
     else if (act == "REMOVE") out.action = ControlAction::Remove;
     else if (act == "RESUME") out.action = ControlAction::Resume;
@@ -131,6 +133,7 @@ bool parse_control_request(const std::string& raw_line,
     out.path = parts[5];
 
     if (out.action == ControlAction::Allow ||
+        out.action == ControlAction::Revoke ||
         out.action == ControlAction::Quarantine ||
         out.action == ControlAction::Remove) {
         if (!policy::UiAllowlist::is_valid_sha256_hex(out.sha256_hex)) {

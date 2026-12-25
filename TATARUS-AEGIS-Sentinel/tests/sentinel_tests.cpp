@@ -816,6 +816,13 @@ int main() {
         (void)allowlisted;
         check(!pre_exec_override && writer.is_allowed(valid_sha, sample_path),
               "SEC-171-02", "Pre-execution allowlist never overrides hard security rules");
+
+        const bool ok_revoke = sentinel::ipc::parse_control_request(
+            "REVOKE|0|0|" + valid_sha + "|App.exe|" + sample_path, req, &perr) &&
+            req.action == sentinel::ipc::ControlAction::Revoke;
+        const bool bad_revoke = !sentinel::ipc::parse_control_request(
+            "REVOKE|0|0|short|App.exe|" + sample_path, req, &perr);
+        check(ok_revoke && bad_revoke, "IPC-03", "ControlPipe validates REVOKE action with 64-hex SHA-256 + path");
     }
 
     // Clean up test_tmp

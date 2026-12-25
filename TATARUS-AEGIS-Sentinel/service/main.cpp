@@ -62,7 +62,8 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
                             const sentinel::sensors::SysmonEventReader& sysmon,
                             const sentinel::sensors::SensorFusionEngine& fusion,
                             const sentinel::immune::TatarusSdkStatus& sdk_status,
-                            bool collector_online) {
+                            bool collector_online,
+                            const sentinel::policy::UiAllowlist& ui_allowlist) {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(4);
     const auto& tat = eng.tatarus().telemetry();
@@ -207,9 +208,16 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
     }
     oss << "\n  ],\n";
     oss << "  \"recent_assessments\": [\n";
+    bool first_recent = true;
     for (std::size_t i = 0; i < recent.size(); ++i) {
         const auto& a = recent[i];
-        if (i) oss << ",\n";
+        // Hide entries that are approved in the persistent UI allowlist (unless hard rule triggered).
+        if (!a.hard_rule_triggered && !a.primary_sha256.empty() && !a.primary_path.empty() &&
+            ui_allowlist.is_allowed(a.primary_sha256, a.primary_path)) {
+            continue;
+        }
+        if (!first_recent) oss << ",\n";
+        first_recent = false;
         oss << "    {\"id\":" << a.assessment_id
             << ",\"pid\":" << a.primary_pid
             << ",\"creation_time_ft\":" << a.primary_creation_time_ft
@@ -235,6 +243,18 @@ std::string build_live_json(const sentinel::sensors::SensorSnapshot& snap,
             oss << "\"" << sentinel::json_escape(a.involved_sensors[si]) << "\"";
         }
         oss << "],\"summary\":\"" << sentinel::json_escape(a.summary) << "\"}";
+    }
+    oss << "\n  ],\n";
+    const auto allow_entries = ui_allowlist.entries();
+    oss << "  \"allowlist\": [\n";
+    for (std::size_t i = 0; i < allow_entries.size(); ++i) {
+        const auto& ae = allow_entries[i];
+        if (i) oss << ",\n";
+        oss << "    {\"sha256\":\"" << sentinel::json_escape(ae.sha256_hex)
+            << "\",\"path\":\"" << sentinel::json_escape(ae.normalized_path)
+            << "\",\"process\":\"" << sentinel::json_escape(ae.process_name)
+            << "\",\"reason\":\"" << sentinel::json_escape(ae.reason)
+            << "\",\"ts\":" << ae.timestamp_unix_ms << "}";
     }
     oss << "\n  ]\n";
     oss << "}\n";
@@ -703,6 +723,20 @@ int main(int argc, char* argv[]) {
                 return resp;
             }
 
+            if (req.action == sentinel::ipc::ControlAction::Revoke) {
+                std::string rerr;
+                if (!ui_allowlist.remove_entry(req.sha256_hex, req.path, &rerr)) {
+                    resp.ok = false;
+                    resp.detail = "Widerruf fehlgeschlagen: " + rerr;
+                    audit_ui("REVOKE_FAILED", resp.detail);
+                    return resp;
+                }
+                resp.ok = true;
+                resp.detail = "Freigabe widerrufen (SHA-256 + Pfad wird wieder bewertet)";
+                audit_ui("REVOKE", resp.detail);
+                return resp;
+            }
+
             if (req.action == sentinel::ipc::ControlAction::Resume) {
                 const auto rr = enforcer.resume_process(req.pid);
                 resp.ok = (rr.outcome == sentinel::EnforcementOutcome::Succeeded);
@@ -932,8 +966,10 @@ int main(int argc, char* argv[]) {
                 assessment.primary_path = ev.image_path;
                 assessment.primary_sha256 = ev.sha256_hex;
 
-                recent.push_back(assessment);
-                if (recent.size() > 32) recent.erase(recent.begin());
+                if (!(allowlisted && !assessment.hard_rule_triggered)) {
+                    recent.push_back(assessment);
+                    if (recent.size() > 32) recent.erase(recent.begin());
+                }
 
                 // Feed Windows SensoryEvent through the official TATARUS SDK v4.0.0 Domain Adapter
                 // Bounded per-tick budget prevents initial sensor bursts from stalling live protection!
@@ -1055,7 +1091,7 @@ int main(int argc, char* argv[]) {
             const std::string json = build_live_json(
                 snap, engine, enforcer, vault, bus, recent, tick, current_working_set_kb(),
                 interval_ms, resume_status, vault_write_errors, checkpoint_errors,
-                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, sdk_status, collector_online);
+                policy_status, q_manifest_ok, etw, sysmon_reader, fusion, sdk_status, collector_online, ui_allowlist);
             const auto tmp_path = runtime_dir / "live_state.json.tmp";
             {
                 std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);

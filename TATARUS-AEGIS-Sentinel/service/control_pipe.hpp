@@ -16,6 +16,7 @@ enum class ControlAction {
     Invalid,
     Ping,
     Allow,
+    Revoke,
     Quarantine,
     Remove,
     Resume

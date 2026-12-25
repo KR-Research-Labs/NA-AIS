@@ -1,14 +1,14 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="NA-AIS (Neurobiologically Inspired Adaptive Artificial Immune System)"
+  <Package Name="NA-AIS v1.8.0"
            Manufacturer="KR Research Labs (Ralf Kruemmel)"
-           Version="1.7.4.0"
+           Version="1.8.0.0"
            UpgradeCode="C4A9E210-7B3D-4F1E-9C8A-202612250001"
            Scope="perMachine"
            InstallerVersion="500"
            Compressed="yes">
 
-    <SummaryInformation Description="NA-AIS 1.7.4 - Neurobiologically Inspired Adaptive Artificial Immune System for Windows"
+    <SummaryInformation Description="NA-AIS 1.8.0 - Neurobiologically Inspired Adaptive Artificial Immune System for Windows"
                         Manufacturer="KR Research Labs" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of NA-AIS is already installed." />
@@ -16,6 +16,7 @@
 
     <Property Id="ARPHELPLINK" Value="https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel" />
     <Property Id="NA_AIS_MODE" Value="Observe" />
+    <Property Id="NA_AIS_RUNTIME_DIR" Value="C:\ProgramData\NA-AIS\runtime" />
 
     <!-- Directory layout -->
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -49,7 +50,7 @@
                         Start="auto"
                         Account="LocalSystem"
                         ErrorControl="normal"
-                        Arguments="--scm --mode [NA_AIS_MODE] --interval-ms 250 --runtime-dir &quot;[CommonAppDataFolder]NA-AIS\runtime&quot; --net-policy &quot;[CommonAppDataFolder]NA-AIS\config\network_policy.json&quot;" />
+                        Arguments="--scm --mode [NA_AIS_MODE] --interval-ms 250 --runtime-dir &quot;[NA_AIS_RUNTIME_DIR]&quot; --net-policy &quot;[CommonAppDataFolder]NA-AIS\config\network_policy.json&quot;" />
         <ServiceControl Id="ControlNaAisService"
                         Name="NaAisService"
                         Start="install"
@@ -81,7 +82,7 @@
                         Start="auto"
                         Account="LocalSystem"
                         ErrorControl="normal"
-                        Arguments="--scm --runtime-dir &quot;[CommonAppDataFolder]NA-AIS\runtime&quot;" />
+                        Arguments="--scm --runtime-dir &quot;[NA_AIS_RUNTIME_DIR]&quot;" />
         <ServiceControl Id="ControlNaAisCollector"
                         Name="NaAisCollector"
                         Start="install"
@@ -108,7 +109,7 @@
                         Start="auto"
                         Account="LocalSystem"
                         ErrorControl="normal"
-                        Arguments="--scm --require-hmac --runtime-dir &quot;[CommonAppDataFolder]NA-AIS\runtime&quot; --stale-ms 15000 --poll-ms 2000" />
+                        Arguments="--scm --require-hmac --runtime-dir &quot;[NA_AIS_RUNTIME_DIR]&quot; --stale-ms 15000 --poll-ms 2000" />
         <ServiceControl Id="ControlNaAisWatchdog"
                         Name="NaAisWatchdog"
                         Start="install"
@@ -181,13 +182,15 @@
                      KeyPath="yes" />
     </Component>
 
-    <Feature Id="ProductFeature" Title="NA-AIS 1.7.4" Level="1">
+    <Feature Id="ProductFeature" Title="NA-AIS 1.8.0" Level="1">
       <ComponentGroupRef Id="NaAisBinaries" />
       <ComponentGroupRef Id="NaAisConfigData" />
       <ComponentRef Id="CmpStartMenuShortcut" />
     </Feature>
 
     <WixVariable Id="WixUILicenseRtf" Value="H:\AI_Secure\TATARUS-AEGIS-Sentinel\installer\NA_AIS_License_Notice.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="H:\AI_Secure\TATARUS-AEGIS-Sentinel\installer\assets\na_ais_banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="H:\AI_Secure\TATARUS-AEGIS-Sentinel\installer\assets\na_ais_dialog.bmp" />
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
   </Package>
 </Wix>

@@ -37,6 +37,9 @@ constexpr int kBtnQuarantineId = 303;
 constexpr int kBtnRemoveId = 304;
 constexpr int kBtnCloseFindingsId = 305;
 constexpr int kLblFindingStatusId = 306;
+constexpr int kBtnTabFindingsId = 307;
+constexpr int kBtnTabAllowlistId = 308;
+constexpr int kBtnRevokeId = 309;
 
 bool g_german = true;
 bool g_really_exit = false;
@@ -85,14 +88,20 @@ struct LiveView final {
         std::uint64_t id = 0;
         std::string kind, state, proc_state, process, pid, creation_time_ft, path, sha256, authorized, risk, tatarus, proc_load, mycelia, summary;
     };
+    struct AllowlistItem {
+        std::string sha256, path, process, reason;
+    };
     std::vector<SensorLine> sensors;
     std::vector<std::string> recent_summaries;
     std::vector<AlertCandidate> alerts;
+    std::vector<AllowlistItem> allowlist;
 };
 
 LiveView g_view;
 HWND g_findings_hwnd = nullptr;
+bool g_show_allowlist_tab = false;
 std::vector<LiveView::AlertCandidate> g_dialog_items;
+std::vector<LiveView::AllowlistItem> g_dialog_allowlist;
 bool g_alerts_initialized = false;
 std::uint64_t g_last_alerted_id = 0;
 bool g_integrity_alerted = false;
@@ -111,7 +120,7 @@ void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD 
 
 void update_tray_tooltip() {
     if (!g_hwnd) return;
-    std::wstring tip = L"NA-AIS v1.7.3 | " +
+    std::wstring tip = L"NA-AIS v1.8.0 | " +
                        (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
                                         std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
                                       : L"Dienst wird gesucht...");
@@ -128,7 +137,7 @@ void add_tray_icon(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = kTrayMsg;
     g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
-    wcscpy_s(g_nid.szTip, L"NA-AIS v1.7.3 — Neurobiologically Inspired Adaptive Artificial Immune System");
+    wcscpy_s(g_nid.szTip, L"NA-AIS v1.8.0 — Neurobiologically Inspired Adaptive Artificial Immune System");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -365,6 +374,26 @@ void load_live_state() {
         }
     }
 
+    // Parse active persistent UI allowlist entries
+    const auto apos = j.find("\"allowlist\": [");
+    if (apos != std::string::npos) {
+        const auto a_start = j.find('[', apos);
+        const auto a_end = (a_start == std::string::npos) ? std::string::npos : j.find(']', a_start);
+        std::size_t cur = (a_start == std::string::npos) ? apos : a_start;
+        while (a_end != std::string::npos && (cur = j.find("{\"sha256\":", cur)) != std::string::npos && cur < a_end) {
+            const auto line_end = j.find('}', cur);
+            if (line_end == std::string::npos || line_end > a_end) break;
+            const std::string obj = j.substr(cur, line_end - cur + 1);
+            next.allowlist.push_back({
+                find_val(obj, "sha256", true),
+                find_val(obj, "path", true),
+                find_val(obj, "process", true),
+                find_val(obj, "reason", true)
+            });
+            cur = line_end + 1;
+        }
+    }
+
     g_view = std::move(next);
 
     // Check for NEW threat / integrity alerts (deduplicated by assessment id)
@@ -468,7 +497,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, f_head);
     SetTextColor(hdc, RGB(230, 237, 243));
-    const wchar_t* hdr = L"NA-AIS  v1.7.3 — Neurobiologically Inspired Adaptive Artificial Immune System";
+    const wchar_t* hdr = L"NA-AIS  v1.8.0 — Neurobiologically Inspired Adaptive Artificial Immune System";
     TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
 
     SelectObject(hdc, f_body);
@@ -617,6 +646,28 @@ void populate_findings_list(HWND dlg) {
     if (!lb) return;
     SendMessageW(lb, LB_RESETCONTENT, 0, 0);
     g_dialog_items.clear();
+    g_dialog_allowlist.clear();
+
+    const std::wstring tab_al = L"Freigaben (" + std::to_wstring(g_view.allowlist.size()) + L")";
+    SetDlgItemTextW(dlg, kBtnTabAllowlistId, tab_al.c_str());
+
+    ShowWindow(GetDlgItem(dlg, kBtnAllowId), g_show_allowlist_tab ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(dlg, kBtnQuarantineId), g_show_allowlist_tab ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(dlg, kBtnRemoveId), g_show_allowlist_tab ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(dlg, kBtnRevokeId), g_show_allowlist_tab ? SW_SHOW : SW_HIDE);
+
+    if (g_show_allowlist_tab) {
+        for (const auto& ae : g_view.allowlist) {
+            g_dialog_allowlist.push_back(ae);
+            const std::string short_sha = ae.sha256.size() > 12 ? (ae.sha256.substr(0, 12) + "...") : ae.sha256;
+            const std::string line = "[FREIGEGEBEN] " + ae.process + " | sha=" + short_sha + " | " + ae.path;
+            const std::wstring wl = widen(line);
+            SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wl.c_str()));
+        }
+        if (!g_dialog_allowlist.empty()) SendMessageW(lb, LB_SETCURSEL, 0, 0);
+        return;
+    }
+
     for (auto it = g_view.alerts.rbegin(); it != g_view.alerts.rend(); ++it) {
         if (it->process.empty()) continue;
         g_dialog_items.push_back(*it);
@@ -635,9 +686,15 @@ void populate_findings_list(HWND dlg) {
 LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE:
+            CreateWindowW(L"BUTTON", L"Funde", WS_VISIBLE | WS_CHILD,
+                          16, 12, 120, 26,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnTabFindingsId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Freigaben (0)", WS_VISIBLE | WS_CHILD,
+                          144, 12, 150, 26,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnTabAllowlistId)), nullptr, nullptr);
             CreateWindowW(L"LISTBOX", nullptr,
                           WS_VISIBLE | WS_CHILD | WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY,
-                          16, 16, 788, 300,
+                          16, 46, 788, 270,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kListFindingsId)), nullptr, nullptr);
             CreateWindowW(L"BUTTON", L"Freigeben (SHA-256 + Pfad)", WS_VISIBLE | WS_CHILD,
                           16, 330, 210, 32,
@@ -648,10 +705,13 @@ LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             CreateWindowW(L"BUTTON", L"Quarantäne (Entfernen)", WS_VISIBLE | WS_CHILD,
                           394, 330, 175, 32,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnRemoveId)), nullptr, nullptr);
+            CreateWindowW(L"BUTTON", L"Freigabe widerrufen", WS_CHILD,
+                          16, 330, 180, 32,
+                          hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnRevokeId)), nullptr, nullptr);
             CreateWindowW(L"BUTTON", L"Schließen", WS_VISIBLE | WS_CHILD,
                           684, 330, 120, 32,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnCloseFindingsId)), nullptr, nullptr);
-            CreateWindowW(L"STATIC", L"Wähle einen Fund aus und führe eine Aktion aus (benötigt Administratorrechte).",
+            CreateWindowW(L"STATIC", L"Freigegebene Einträge erscheinen unter 'Freigaben' bis sie widerrufen werden.",
                           WS_VISIBLE | WS_CHILD,
                           16, 374, 788, 24,
                           hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLblFindingStatusId)), nullptr, nullptr);
@@ -663,6 +723,42 @@ LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 DestroyWindow(hwnd);
                 return 0;
             }
+            if (id == kBtnTabFindingsId) {
+                g_show_allowlist_tab = false;
+                load_live_state();
+                populate_findings_list(hwnd);
+                return 0;
+            }
+            if (id == kBtnTabAllowlistId) {
+                g_show_allowlist_tab = true;
+                load_live_state();
+                populate_findings_list(hwnd);
+                return 0;
+            }
+            if (id == kBtnRevokeId) {
+                HWND lb = GetDlgItem(hwnd, kListFindingsId);
+                const LRESULT sel = SendMessageW(lb, LB_GETCURSEL, 0, 0);
+                if (sel == LB_ERR || static_cast<std::size_t>(sel) >= g_dialog_allowlist.size()) {
+                    SetDlgItemTextW(hwnd, kLblFindingStatusId, L"Bitte zuerst eine Freigabe auswählen.");
+                    return 0;
+                }
+                const auto ae = g_dialog_allowlist[static_cast<std::size_t>(sel)];
+                const std::string cmd = "REVOKE|0|0|" + ae.sha256 + "|" + ae.process + "|" + ae.path;
+                bool ok = false;
+                const std::string reply = send_control_command(cmd, ok);
+                const std::wstring status = (ok ? L"[OK] " : L"[FEHLER] ") + widen(reply);
+                SetDlgItemTextW(hwnd, kLblFindingStatusId, status.c_str());
+                if (ok) {
+                    const auto idx = static_cast<std::size_t>(sel);
+                    g_view.allowlist.erase(std::remove_if(g_view.allowlist.begin(), g_view.allowlist.end(),
+                        [&](const LiveView::AllowlistItem& x) {
+                            return x.sha256 == ae.sha256 && x.path == ae.path;
+                        }), g_view.allowlist.end());
+                    (void)idx;
+                    populate_findings_list(hwnd);
+                }
+                return 0;
+            }
             if (id == kBtnAllowId || id == kBtnQuarantineId || id == kBtnRemoveId) {
                 HWND lb = GetDlgItem(hwnd, kListFindingsId);
                 const LRESULT sel = SendMessageW(lb, LB_GETCURSEL, 0, 0);
@@ -670,7 +766,7 @@ LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     SetDlgItemTextW(hwnd, kLblFindingStatusId, L"Bitte zuerst einen Eintrag auswählen.");
                     return 0;
                 }
-                const auto& item = g_dialog_items[static_cast<std::size_t>(sel)];
+                const auto item = g_dialog_items[static_cast<std::size_t>(sel)];
                 if (item.sha256.size() != 64 || item.path.empty()) {
                     SetDlgItemTextW(hwnd, kLblFindingStatusId,
                                     L"Eintrag hat keinen vollständigen SHA-256-Hash oder Pfad — Aktion verweigert.");
@@ -700,7 +796,15 @@ LRESULT CALLBACK findings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 const std::wstring status = (ok ? L"[OK] " : L"[FEHLER] ") + widen(reply);
                 SetDlgItemTextW(hwnd, kLblFindingStatusId, status.c_str());
                 if (ok) {
-                    load_live_state();
+                    if (id == kBtnAllowId) {
+                        g_view.alerts.erase(std::remove_if(g_view.alerts.begin(), g_view.alerts.end(),
+                            [&](const LiveView::AlertCandidate& x) {
+                                return x.sha256 == item.sha256 && x.path == item.path;
+                            }), g_view.alerts.end());
+                        g_view.allowlist.push_back({ item.sha256, item.path, item.process, "User approved via NA-AIS UI" });
+                    } else {
+                        load_live_state();
+                    }
                     populate_findings_list(hwnd);
                 }
                 return 0;
@@ -734,7 +838,7 @@ void open_findings_dialog(HWND parent) {
     }
     g_findings_hwnd = CreateWindowW(
         L"NaAisFindingsWnd",
-        L"NA-AIS v1.7.3 — Funde verwalten (Freigeben / Quarantäne / Kontrolliertes Entfernen)",
+        L"NA-AIS v1.8.0 — Funde & Freigaben verwalten",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
         CW_USEDEFAULT, CW_USEDEFAULT, 836, 446,
         parent, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -832,7 +936,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
 
     g_hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"NA-AIS v1.7.3 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
+        L"NA-AIS v1.8.0 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
         WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
         nullptr, nullptr, hInst, nullptr);
