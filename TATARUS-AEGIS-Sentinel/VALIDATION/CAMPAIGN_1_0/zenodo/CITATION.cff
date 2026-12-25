@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "NA-AIS: Neurobiologically Inspired Adaptive Artificial Immune System for Windows"
+message: "If you use this software or validation dataset, please cite it using these metadata."
+type: software
+authors:
+  - family-names: "Krümmel"
+    given-names: "Ralf"
+    affiliation: "KR Research Labs"
+version: "1.6.0"
+date-released: "2026-12-25"
+license: "GPL-3.0-only"
+repository-code: "https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel"
+keywords:
+  - artificial-immune-system
+  - spiking-neural-network
+  - endpoint-security
+  - windows
+  - adaptive-cybersecurity
+  - tatarus

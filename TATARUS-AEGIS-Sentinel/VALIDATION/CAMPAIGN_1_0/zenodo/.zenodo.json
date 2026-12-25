@@ -1,0 +1,32 @@
+{
+  "title": "NA-AIS v1.6.0: Neurobiologically Inspired Adaptive Artificial Immune System for Windows — Validation Campaign 1.0 Dataset & Reproducibility Package",
+  "upload_type": "dataset",
+  "description": "Reproducible validation protocol, ablation outputs, watchdog crash-resilience logs, and metric collection scripts for NA-AIS v1.6.0 (formerly TATARUS AEGIS Sentinel), developed at KR Research Labs.",
+  "creators": [
+    {
+      "name": "Krümmel, Ralf",
+      "affiliation": "KR Research Labs"
+    }
+  ],
+  "version": "1.6.0",
+  "language": "eng",
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "artificial immune system",
+    "endpoint security",
+    "Windows",
+    "spiking neural network",
+    "adaptive cybersecurity",
+    "Sysmon",
+    "ETW",
+    "forensic evidence vault",
+    "causal analysis"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}
