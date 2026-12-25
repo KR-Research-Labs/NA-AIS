@@ -877,8 +877,13 @@ int main(int argc, char* argv[]) {
                     return resp;
                 }
                 const char* q_tag = is_remove_req ? "UI_MANUAL_REMOVE_QUARANTINE" : "UI_MANUAL_QUARANTINE";
-                const auto qr = enforcer.quarantine_file(req.path, q_tag, 0);
+                const auto qr = enforcer.quarantine_file(req.path, q_tag, 0, req.sha256_hex);
                 resp.ok = (qr.outcome == sentinel::EnforcementOutcome::Succeeded);
+                if (!resp.ok && req.pid != 0 && enforcer.is_suspended(req.pid)) {
+                    // Rollback suspension immediately if quarantine failed so no live process stays frozen!
+                    const auto rb = enforcer.resume_process(req.pid);
+                    proc_note += " | Rollback-Resume=" + rb.detail;
+                }
                 if (is_remove_req && resp.ok) {
                     resp.detail = "Kontrolliert & reversibel in Quarantäne verschoben (SHA-256 + Handle verifiziert)";
                 } else {
@@ -899,8 +904,15 @@ int main(int argc, char* argv[]) {
         });
         control_pipe.start();
 
-        // Bounded cache for service-side SHA-256 enrichment when sensor events omit file hash
-        struct HashCacheEntry { std::uint64_t size = 0; std::uint64_t mtime = 0; std::string sha256; };
+        // Bounded cache bound to Win32 Volume Serial + FileIndex (not path alone!)
+        struct HashCacheEntry {
+            DWORD vol_serial = 0;
+            DWORD idx_high = 0;
+            DWORD idx_low = 0;
+            std::uint64_t size = 0;
+            std::uint64_t mtime = 0;
+            std::string sha256;
+        };
         std::unordered_map<std::string, HashCacheEntry> sha_cache;
         auto resolve_sha256_cached = [&](const std::string& raw_path) -> std::string {
             if (raw_path.empty()) return {};
@@ -908,11 +920,21 @@ int main(int argc, char* argv[]) {
             std::error_code ec;
             const std::filesystem::path p(raw_path);
             if (!std::filesystem::exists(p, ec) || ec || !std::filesystem::is_regular_file(p, ec) || ec) return {};
-            const auto sz = static_cast<std::uint64_t>(std::filesystem::file_size(p, ec));
-            if (ec) return {};
-            const auto wt = std::filesystem::last_write_time(p, ec);
-            const auto mtime = ec ? 0ULL : static_cast<std::uint64_t>(wt.time_since_epoch().count());
+            HANDLE hf = CreateFileW(p.c_str(), GENERIC_READ,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hf == INVALID_HANDLE_VALUE) return {};
+            BY_HANDLE_FILE_INFORMATION bfi{};
+            const bool got_id = (GetFileInformationByHandle(hf, &bfi) != FALSE);
+            CloseHandle(hf);
+            if (!got_id) return {};
+            const std::uint64_t sz = (static_cast<std::uint64_t>(bfi.nFileSizeHigh) << 32) | bfi.nFileSizeLow;
+            const std::uint64_t mtime = (static_cast<std::uint64_t>(bfi.ftLastWriteTime.dwHighDateTime) << 32) |
+                                        bfi.ftLastWriteTime.dwLowDateTime;
             if (const auto it = sha_cache.find(key); it != sha_cache.end() &&
+                it->second.vol_serial == bfi.dwVolumeSerialNumber &&
+                it->second.idx_high == bfi.nFileIndexHigh &&
+                it->second.idx_low == bfi.nFileIndexLow &&
                 it->second.size == sz && it->second.mtime == mtime && !it->second.sha256.empty()) {
                 return it->second.sha256;
             }
@@ -920,7 +942,8 @@ int main(int argc, char* argv[]) {
             if (!sentinel::crypto::sha256_file(p, dig)) return {};
             const std::string hex = sentinel::crypto::to_hex(dig);
             if (sha_cache.size() >= 512) sha_cache.clear();
-            sha_cache[key] = HashCacheEntry{sz, mtime, hex};
+            sha_cache[key] = HashCacheEntry{
+                bfi.dwVolumeSerialNumber, bfi.nFileIndexHigh, bfi.nFileIndexLow, sz, mtime, hex};
             return hex;
         };
 

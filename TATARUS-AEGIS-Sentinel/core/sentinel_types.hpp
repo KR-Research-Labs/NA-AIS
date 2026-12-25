@@ -131,6 +131,17 @@ struct ProcessIdentity final {
         return true;
     }
 
+    // Strict identity match required for enforcement actions (suspend/resume/recovery).
+    // Never treats missing creation_time_ft as a match.
+    [[nodiscard]] bool matches_strict(const ProcessIdentity& other) const noexcept {
+        if (pid == 0 || pid != other.pid) return false;
+        if (creation_time_ft == 0 || other.creation_time_ft == 0 ||
+            creation_time_ft != other.creation_time_ft) return false;
+        if (!sha256_hex.empty() && !other.sha256_hex.empty() &&
+            sha256_hex != other.sha256_hex) return false;
+        return true;
+    }
+
     [[nodiscard]] std::string stable_key() const {
         return std::to_string(pid) + ":" + std::to_string(creation_time_ft);
     }

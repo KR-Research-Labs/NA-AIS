@@ -516,12 +516,18 @@ bool load_signed_network_policy(const std::filesystem::path& policy_json_path,
             return false;
         }
 
-        // Anti-rollback protection: reject any policy older than highest accepted version.
+        // Anti-rollback protection (fail-closed): reject any policy older than highest accepted version,
+        // reject unreadable/corrupted state files, and require durable persistence of new minimum version.
         if (!rollback_state_path.empty()) {
             std::uint64_t last_version = 0;
-            if (std::filesystem::exists(rollback_state_path, ec)) {
+            std::error_code rb_ec;
+            if (std::filesystem::exists(rollback_state_path, rb_ec)) {
                 std::ifstream rin(rollback_state_path);
-                rin >> last_version;
+                if (!rin.is_open() || !(rin >> last_version)) {
+                    out.status = PolicyLoadStatus::InvalidOrTampered;
+                    out.error_detail = "Anti-rollback state file unreadable or corrupted";
+                    return false;
+                }
             }
             if (version < last_version) {
                 out.status = PolicyLoadStatus::InvalidOrTampered;
@@ -530,7 +536,11 @@ bool load_signed_network_policy(const std::filesystem::path& policy_json_path,
                 return false;
             }
             if (version > last_version) {
-                (void)atomic_write_text(rollback_state_path, std::to_string(version) + "\n");
+                if (!atomic_write_text(rollback_state_path, std::to_string(version) + "\n")) {
+                    out.status = PolicyLoadStatus::InvalidOrTampered;
+                    out.error_detail = "Failed to persist anti-rollback state (fail-closed)";
+                    return false;
+                }
             }
         }
 

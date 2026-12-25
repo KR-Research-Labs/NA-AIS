@@ -22,48 +22,69 @@ constexpr const char* kGenesisHash = "000000000000000000000000000000000000000000
 
 std::string extract_json_string(const std::string& line, std::string_view key, bool& found) {
     found = false;
-    const std::string pattern = "\"" + std::string(key) + "\":\"";
-    const auto pos = line.find(pattern);
-    if (pos == std::string::npos) return {};
-    std::size_t i = pos + pattern.size();
-    std::string out;
-    while (i < line.size()) {
-        if (line[i] == '\\' && i + 1 < line.size()) {
-            const char n = line[i + 1];
-            switch (n) {
-                case '"': out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                case 'n': out.push_back('\n'); break;
-                case 'r': out.push_back('\r'); break;
-                case 't': out.push_back('\t'); break;
-                default: out.push_back(n); break;
+    const std::string pattern = "\"" + std::string(key) + "\"";
+    auto pos = line.find(pattern);
+    while (pos != std::string::npos) {
+        std::size_t i = pos + pattern.size();
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+        if (i < line.size() && line[i] == ':') {
+            ++i;
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+            if (i < line.size() && line[i] == '"') {
+                ++i;
+                std::string out;
+                while (i < line.size()) {
+                    if (line[i] == '\\' && i + 1 < line.size()) {
+                        const char n = line[i + 1];
+                        switch (n) {
+                            case '"': out.push_back('"'); break;
+                            case '\\': out.push_back('\\'); break;
+                            case 'n': out.push_back('\n'); break;
+                            case 'r': out.push_back('\r'); break;
+                            case 't': out.push_back('\t'); break;
+                            default: out.push_back(n); break;
+                        }
+                        i += 2;
+                    } else if (line[i] == '"') {
+                        found = true;
+                        break;
+                    } else {
+                        out.push_back(line[i++]);
+                    }
+                }
+                return out;
             }
-            i += 2;
-        } else if (line[i] == '"') {
-            found = true;
-            break;
-        } else {
-            out.push_back(line[i++]);
         }
+        pos = line.find(pattern, pos + pattern.size());
     }
-    return out;
+    return {};
 }
 
 std::uint64_t extract_json_u64(const std::string& line, std::string_view key, bool& found) {
     found = false;
-    const std::string pattern = "\"" + std::string(key) + "\":";
-    const auto pos = line.find(pattern);
-    if (pos == std::string::npos) return 0;
-    std::size_t i = pos + pattern.size();
-    std::uint64_t v = 0;
-    bool any = false;
-    while (i < line.size() && line[i] >= '0' && line[i] <= '9') {
-        any = true;
-        v = v * 10 + static_cast<std::uint64_t>(line[i] - '0');
-        ++i;
+    const std::string pattern = "\"" + std::string(key) + "\"";
+    auto pos = line.find(pattern);
+    while (pos != std::string::npos) {
+        std::size_t i = pos + pattern.size();
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+        if (i < line.size() && line[i] == ':') {
+            ++i;
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+            std::uint64_t v = 0;
+            bool any = false;
+            while (i < line.size() && line[i] >= '0' && line[i] <= '9') {
+                any = true;
+                v = v * 10 + static_cast<std::uint64_t>(line[i] - '0');
+                ++i;
+            }
+            if (any) {
+                found = true;
+                return v;
+            }
+        }
+        pos = line.find(pattern, pos + pattern.size());
     }
-    found = any;
-    return v;
+    return 0;
 }
 
 } // namespace
@@ -265,7 +286,8 @@ VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
                 ? static_cast<std::uint64_t>(std::filesystem::file_size(vault_path_, sz_ec))
                 : 0ULL;
             if (!sz_ec && fsz >= max_segment_bytes_ && record_count_ > 0) {
-                const std::uint64_t prev_seq = (next_seq_ > 1) ? (next_seq_ - 1) : 0;
+                // Capture the LAST COMMITTED sequence BEFORE any rotation record is numbered!
+                const std::uint64_t prev_seq = (rec.sequence > 1) ? (rec.sequence - 1) : 0;
                 const std::string prev_head = head_hash_hex_;
                 const auto stem = vault_path_.stem().string();
                 const auto seg_name = stem + "_seg_" + std::to_string(prev_seq) + "_" +
@@ -275,11 +297,10 @@ VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
                 std::filesystem::rename(vault_path_, seg_path, mv_ec);
                 if (!mv_ec) {
                     ++rotation_count_;
-                    // Start a fresh verifiable segment anchored cryptographically to the previous segment
-                    next_seq_ = 1;
-                    head_hash_hex_ = kGenesisHash;
+                    // Keep GLOBAL monotonic sequence & hash chain unbroken across segments!
+                    // Zero regression for NaAisCollector anti-replay and zero checkpoint rollback.
                     VaultRecord anchor;
-                    anchor.sequence = next_seq_++;
+                    anchor.sequence = rec.sequence;
                     anchor.key_generation = key_gen_;
                     anchor.timestamp_unix_ms = timestamp_unix_ms;
                     anchor.received_unix_ms = (received_unix_ms > 0) ? received_unix_ms : timestamp_unix_ms;
@@ -288,7 +309,7 @@ VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
                                           ";prev_seq=" + std::to_string(prev_seq) +
                                           ";prev_head=" + prev_head +
                                           ";rotation=" + std::to_string(rotation_count_);
-                    anchor.prev_hash_hex = head_hash_hex_;
+                    anchor.prev_hash_hex = prev_head;
                     const std::string abody = canonical_body(anchor);
                     Sha256Digest ah{};
                     (void)crypto::sha256_string(abody, ah);
@@ -302,7 +323,7 @@ VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
                     if (write_line_durable(vault_path_, format_record_jsonl(anchor))) {
                         head_hash_hex_ = anchor.record_hash_hex;
                         ++record_count_;
-                        // Recompute current record link on top of the anchor
+                        // Advance actual event to next global monotonic sequence chained to anchor
                         rec.sequence = next_seq_++;
                         rec.prev_hash_hex = head_hash_hex_;
                         const std::string rbody = canonical_body(rec);
@@ -398,6 +419,12 @@ VaultVerifyResult EvidenceVault::verify_all() const {
 
     for (const auto& rec : records_) {
         ++res.records_checked;
+        // Allow a rotated segment to begin cleanly with a signed VAULT_ROTATION_ANCHOR
+        // carrying the global monotonic sequence & prev_head from the preceding segment.
+        if (res.records_checked == 1 && rec.event_type == "VAULT_ROTATION_ANCHOR" && rec.sequence >= 1) {
+            expected_seq = rec.sequence;
+            expected_prev = rec.prev_hash_hex;
+        }
         if (!seen_seqs.insert(rec.sequence).second) {
             ++res.duplicate_sequences;
             if (res.first_error.empty()) {
@@ -610,6 +637,12 @@ VaultVerifyResult EvidenceVault::verify_jsonl_file(const std::filesystem::path& 
         }
 
         ++res.records_checked;
+        // Allow a rotated segment to begin cleanly with a signed VAULT_ROTATION_ANCHOR
+        // carrying the global monotonic sequence & prev_head from the preceding segment.
+        if (res.records_checked == 1 && rec.event_type == "VAULT_ROTATION_ANCHOR" && rec.sequence >= 1) {
+            expected_seq = rec.sequence;
+            expected_prev = rec.prev_hash_hex;
+        }
         if (!seen_seqs.insert(rec.sequence).second) {
             ++res.duplicate_sequences;
             if (res.first_error.empty()) {
@@ -697,6 +730,12 @@ VaultVerifyResult EvidenceVault::verify_jsonl_with_keys(const std::filesystem::p
         }
 
         ++res.records_checked;
+        // Allow a rotated segment to begin cleanly with a signed VAULT_ROTATION_ANCHOR
+        // carrying the global monotonic sequence & prev_head from the preceding segment.
+        if (res.records_checked == 1 && rec.event_type == "VAULT_ROTATION_ANCHOR" && rec.sequence >= 1) {
+            expected_seq = rec.sequence;
+            expected_prev = rec.prev_hash_hex;
+        }
         if (!seen_seqs.insert(rec.sequence).second) {
             ++res.duplicate_sequences;
             if (res.first_error.empty()) {
@@ -821,6 +860,40 @@ bool EvidenceVault::export_offhost_pin(const std::filesystem::path& pin_path) co
         std::filesystem::remove(tmp, ec);
         return false;
     }
+    return true;
+}
+
+bool EvidenceVault::verify_offhost_pin(const std::filesystem::path& pin_path,
+                                       std::span<const std::uint8_t> key,
+                                       VaultCheckpoint* cp_out) {
+    if (key.empty()) return false;
+    std::ifstream in(pin_path, std::ios::binary);
+    if (!in.is_open()) return false;
+    std::ostringstream oss;
+    oss << in.rdbuf();
+    const std::string body = oss.str();
+
+    bool ok_seq = false, ok_kgen = false, ok_ts = false, ok_head = false, ok_hmac = false;
+    VaultCheckpoint cp;
+    cp.sequence = extract_json_u64(body, "seq", ok_seq);
+    cp.key_generation = static_cast<std::uint32_t>(extract_json_u64(body, "kgen", ok_kgen));
+    cp.timestamp_unix_ms = extract_json_u64(body, "ts", ok_ts);
+    cp.head_hash_hex = extract_json_string(body, "head_hash", ok_head);
+    cp.checkpoint_hmac_hex = extract_json_string(body, "hmac", ok_hmac);
+    if (!ok_seq || !ok_kgen || !ok_ts || !ok_head || !ok_hmac) return false;
+
+    const std::string payload = "CP2|" + std::to_string(cp.sequence) + "|" +
+                                std::to_string(cp.key_generation) + "|" +
+                                std::to_string(cp.timestamp_unix_ms) + "|" +
+                                cp.head_hash_hex;
+    Sha256Digest expected{}, actual{};
+    if (!crypto::from_hex(cp.checkpoint_hmac_hex, expected)) return false;
+    if (!crypto::hmac_sha256(
+            key,
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size()),
+            actual)) return false;
+    if (!crypto::constant_time_equal(expected, actual)) return false;
+    if (cp_out) *cp_out = cp;
     return true;
 }
 

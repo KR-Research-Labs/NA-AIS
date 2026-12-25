@@ -28,11 +28,18 @@ int main(int argc, char* argv[]) {
     }
 
     const auto res = sentinel::forensics::EvidenceVault::verify_jsonl_file(vault_path, key);
-    std::cout << "Evidence Vault Verification: " << (res.valid ? "VALID" : "TAMPERED_OR_INVALID") << "\n"
+    const char* verdict = !res.valid ? "INVALID_OR_TAMPERED"
+                        : key.empty() ? "VALID_HASH_CHAIN_ONLY"
+                        : "VALID_AUTHENTICATED";
+    std::cout << "Evidence Vault Verification: " << verdict << "\n"
               << "  Records checked : " << res.records_checked << "\n"
               << "  Sequence gaps   : " << res.sequence_gaps << "\n"
-              << "  Hash mismatches : " << res.hash_mismatches << "\n"
-              << "  HMAC mismatches : " << res.hmac_mismatches << "\n";
+              << "  Hash mismatches : " << res.hash_mismatches << "\n";
+    if (key.empty()) {
+        std::cout << "  HMAC check      : SKIPPED (no key provided; chain-only check)\n";
+    } else {
+        std::cout << "  HMAC mismatches : " << res.hmac_mismatches << "\n";
+    }
     if (!res.first_error.empty()) {
         std::cout << "  First error     : " << res.first_error << "\n";
     }

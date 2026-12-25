@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NaAis VERSION 1.9.0 LANGUAGES C CXX)
+project(NaAis VERSION 1.9.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,9 +9,15 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-set(AI_SHIELD_DIR "H:/AI_Secure/AI-Shield")
-set(TATARUS_DIR "H:/AI_Secure/TATARUS-Research")
-set(OPENCL_INC_DIR "H:/AI_Secure/CC_OpenCl_Enterprise")
+set(AI_SHIELD_DIR "H:/AI_Secure/AI-Shield" CACHE PATH "Path to AI-Shield source repository")
+set(TATARUS_DIR "H:/AI_Secure/TATARUS-Research" CACHE PATH "Path to TATARUS-Research SDK v4.0.0 source repository")
+set(OPENCL_INC_DIR "H:/AI_Secure/CC_OpenCl_Enterprise" CACHE PATH "Path to OpenCL headers directory")
+
+foreach(_dep_var AI_SHIELD_DIR TATARUS_DIR)
+    if(NOT EXISTS "${${_dep_var}}/CMakeLists.txt" AND NOT EXISTS "${${_dep_var}}/src/sha256.cpp")
+        message(FATAL_ERROR "Missing external dependency ${_dep_var}='${${_dep_var}}'. Pass -D${_dep_var}=<path> to CMake.")
+    endif()
+endforeach()
 
 # ==============================================================================
 # 1. AI-Shield Core (Apache 2.0, compiled read-only from H:\AI_Secure\AI-Shield)

@@ -838,6 +838,67 @@ int main() {
         (void)pin_vault.append(1798200000000ULL, "PIN_TEST", "ok=true");
         const bool pin_ok = pin_vault.export_offhost_pin(pin_path) && std::filesystem::exists(pin_path);
         check(pin_ok, "PIN-01", "EvidenceVault exports HMAC-authenticated off-host checkpoint pin JSON");
+
+        // PIN-02: Independent cryptographic HMAC verification of offhost_pin.json
+        sentinel::forensics::VaultCheckpoint vcp{};
+        const std::vector<std::uint8_t> wrong_key(32, 0x99);
+        const bool pin_auth_ok = sentinel::forensics::EvidenceVault::verify_offhost_pin(pin_path, al_key, &vcp) &&
+                                 vcp.sequence == 1 &&
+                                 !sentinel::forensics::EvidenceVault::verify_offhost_pin(pin_path, wrong_key);
+        check(pin_auth_ok, "PIN-02", "Off-host pin HMAC verifies with valid key and rejects wrong key");
+
+        // PID-STRICT-01: Strict ProcessIdentity rejects missing creation_time_ft
+        sentinel::ProcessIdentity pi_a{}, pi_b{};
+        pi_a.pid = 4242; pi_a.creation_time_ft = 134426703975891579ULL;
+        pi_b.pid = 4242; pi_b.creation_time_ft = 0ULL;
+        check(!pi_a.matches_strict(pi_b) && pi_a.matches_strict(pi_a),
+              "PID-STRICT-01", "ProcessIdentity::matches_strict rejects missing creation_time_ft=0");
+
+        // ROT-01: Vault rotation keeps global monotonic sequence (zero collector regression!)
+        const auto rot_dir = al_dir / "rot_test";
+        std::filesystem::create_directories(rot_dir);
+        sentinel::crypto::KeyManager rot_km(rot_dir / "keys", sentinel::crypto::KeyScope::Test);
+        std::string kerr;
+        (void)rot_km.initialize(false, kerr);
+        sentinel::forensics::EvidenceVault rot_vault(rot_km.active_key(), rot_km.active_generation());
+        sentinel::forensics::VaultVerifyResult rot_vr{};
+        const auto rv_path = rot_dir / "vault.jsonl";
+        (void)rot_vault.open_persistent(rv_path, rot_km, rot_vr);
+        rot_vault.set_max_segment_bytes(120); // force rotation after first record
+        const auto r1 = rot_vault.append(1798200000001ULL, "TEST_A", "payload=first-long-entry-to-exceed-threshold-1234567890");
+        const auto r2 = rot_vault.append(1798200000002ULL, "TEST_B", "payload=second-entry-after-rotation");
+        const bool rot_mono = (r1.sequence == 1 && r2.sequence > r1.sequence && rot_vault.rotation_count() >= 1);
+        check(rot_mono, "ROT-01", "Vault rotation preserves global monotonic sequence (no reset to seq=1)");
+
+        // ROT-02: Rotated active segment verifies cleanly via VAULT_ROTATION_ANCHOR
+        const auto rot_check = sentinel::forensics::EvidenceVault::verify_jsonl_with_keys(rv_path, rot_km);
+        check(rot_check.valid && rot_check.records_checked == 2 && rot_check.sequence_gaps == 0 && rot_check.hash_mismatches == 0,
+              "ROT-02", "Rotated vault segment verifies cleanly with VAULT_ROTATION_ANCHOR");
+
+        // QTN-01: Quarantine aborts safely when expected_sha256_hex does not match current file
+        const auto q_target = al_dir / "qtn_check.bin";
+        { std::ofstream out(q_target, std::ios::binary | std::ios::trunc); out << "unchanged-content"; }
+        sentinel::enforcement::EnforcementEngine q_enf(al_dir / "qtn_store", al_key);
+        const auto q_res = q_enf.quarantine_file(q_target, "TEST", 1, other_sha);
+        check(q_res.outcome == sentinel::EnforcementOutcome::FailedIdentityMismatch && std::filesystem::exists(q_target),
+              "QTN-01", "quarantine_file aborts without moving when expected SHA-256 mismatches");
+
+        // POL-01: Anti-rollback rejects corrupted/unreadable state file (fail-closed)
+        const auto p_dir = al_dir / "pol_rb";
+        std::filesystem::create_directories(p_dir);
+        const auto p_json = p_dir / "policy.json";
+        const auto p_sig  = p_dir / "policy.json.sig";
+        const auto p_tr   = p_dir / "trusted.txt";
+        const auto p_priv = p_dir / "priv.dpapi";
+        const auto p_rb   = p_dir / "version.state";
+        { std::ofstream out(p_json, std::ios::binary | std::ios::trunc); out << "{\"schema_version\":\"1.0\",\"blocked_ports\":[4444],\"blocked_ips\":[]}"; }
+        { std::ofstream out(p_rb, std::ios::binary | std::ios::trunc); out << "CORRUPTED_NOT_A_NUMBER"; }
+        std::string p_kid, p_err;
+        (void)sentinel::config::generate_ecdsa_policy_keypair(p_priv, p_tr, p_kid, p_err);
+        (void)sentinel::config::sign_network_policy_ecdsa(p_json, p_priv, 1, p_kid, p_err);
+        sentinel::config::NetworkPolicy rb_pol;
+        const bool rb_failclosed = !sentinel::config::load_signed_network_policy(p_json, p_sig, p_tr, p_rb, rb_pol, true);
+        check(rb_failclosed, "POL-01", "ECDSA anti-rollback fails closed on corrupted version state file");
     }
 
     // Clean up test_tmp

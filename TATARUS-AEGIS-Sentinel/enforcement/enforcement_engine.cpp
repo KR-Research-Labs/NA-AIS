@@ -336,12 +336,22 @@ EnforcementResult EnforcementEngine::suspend_process(const ProcessIdentity& expe
     if (ProcessIdToSessionId(pid, &sid)) {
         live.session_id = sid;
     }
-    if (!expected_identity.matches(live)) {
+    if (!expected_identity.matches_strict(live)) {
         CloseHandle(h);
         res.executed_action = PolicyAction::Alert;
         res.action_state = ActionState::Failed;
         res.outcome = EnforcementOutcome::FailedIdentityMismatch;
-        res.detail = "Handle-bound ProcessIdentity mismatch (PID reuse / creation time changed); aborted safely";
+        res.detail = "Strict handle-bound ProcessIdentity mismatch (missing CT or PID reuse); aborted safely";
+        return res;
+    }
+
+    // Idempotent suspend: do not double-suspend an already suspended matching process identity.
+    if (const auto sit = suspended_procs_.find(pid); sit != suspended_procs_.end() && sit->second.matches_strict(live)) {
+        CloseHandle(h);
+        res.executed_action = PolicyAction::ContainProcess;
+        res.action_state = ActionState::Verified;
+        res.outcome = EnforcementOutcome::Succeeded;
+        res.detail = "Process already suspended with matching strict identity PID=" + std::to_string(pid);
         return res;
     }
 
@@ -401,18 +411,8 @@ EnforcementResult EnforcementEngine::resume_process(std::uint32_t pid) {
         return res;
     }
 
-    const auto it = suspended_procs_.find(pid);
-    if (it != suspended_procs_.end()) {
-        ProcessIdentity live{};
-        if (query_live_process_identity(pid, live) && !it->second.matches(live)) {
-            res.action_state = ActionState::Failed;
-            res.outcome = EnforcementOutcome::FailedIdentityMismatch;
-            res.detail = "Cannot resume: PID identity changed since suspension";
-            return res;
-        }
-    }
-
-    HANDLE h = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, pid);
+    // Handle-bound strict identity verification on the EXACT same handle used for NtResumeProcess!
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME, FALSE, pid);
     if (!h) {
         const DWORD err = GetLastError();
         res.win32_error = err;
@@ -420,8 +420,27 @@ EnforcementResult EnforcementEngine::resume_process(std::uint32_t pid) {
         res.outcome = (err == ERROR_ACCESS_DENIED)
                           ? EnforcementOutcome::FailedAccessDenied
                           : EnforcementOutcome::FailedOsError;
-        res.detail = "OpenProcess(PROCESS_SUSPEND_RESUME) failed: " + std::to_string(err);
+        res.detail = "OpenProcess(QUERY_LIMITED|SUSPEND_RESUME) failed: " + std::to_string(err);
         return res;
+    }
+
+    const auto it = suspended_procs_.find(pid);
+    if (it != suspended_procs_.end()) {
+        ProcessIdentity live{};
+        live.pid = pid;
+        FILETIME ft_c{}, ft_e{}, ft_k{}, ft_u{};
+        if (GetProcessTimes(h, &ft_c, &ft_e, &ft_k, &ft_u)) {
+            live.creation_time_ft =
+                (static_cast<std::uint64_t>(ft_c.dwHighDateTime) << 32U) |
+                static_cast<std::uint64_t>(ft_c.dwLowDateTime);
+        }
+        if (!it->second.matches_strict(live)) {
+            CloseHandle(h);
+            res.action_state = ActionState::Failed;
+            res.outcome = EnforcementOutcome::FailedIdentityMismatch;
+            res.detail = "Cannot resume: strict handle-bound PID identity mismatch";
+            return res;
+        }
     }
 
     const LONG status = fn(h);
@@ -445,7 +464,8 @@ EnforcementResult EnforcementEngine::resume_process(std::uint32_t pid) {
 
 EnforcementResult EnforcementEngine::quarantine_file(const std::filesystem::path& path,
                                                      const std::string& trigger_rule,
-                                                     std::uint64_t event_id) {
+                                                     std::uint64_t event_id,
+                                                     const std::string& expected_sha256_hex) {
     std::lock_guard<std::mutex> lock(mutex_);
     EnforcementResult res;
     try {
@@ -477,6 +497,16 @@ EnforcementResult EnforcementEngine::quarantine_file(const std::filesystem::path
         std::filesystem::create_directories(quarantine_dir_, ec);
         const std::uint64_t fsize = std::filesystem::file_size(path, ec);
         const std::string hex = crypto::to_hex(digest);
+        if (!expected_sha256_hex.empty()) {
+            Sha256Digest exp{};
+            if (!crypto::from_hex(expected_sha256_hex, exp) || !crypto::constant_time_equal(digest, exp)) {
+                res.executed_action = PolicyAction::Alert;
+                res.action_state = ActionState::Failed;
+                res.outcome = EnforcementOutcome::FailedIdentityMismatch;
+                res.detail = "HASH_MISMATCH_ABORT: File SHA-256 changed before quarantine move";
+                return res;
+            }
+        }
         const std::string qid = "QTN-" + std::to_string(clock::now_unix_ms()) + "-" +
                                 std::to_string(next_q_id_++) + "-" + hex.substr(0, 8);
         const auto stored = quarantine_dir_ / (qid + ".qtn");

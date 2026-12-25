@@ -66,7 +66,8 @@ public:
     // Persistent transactional file quarantine (rejects reparse points; pre-restore hash check!)
     [[nodiscard]] EnforcementResult quarantine_file(const std::filesystem::path& path,
                                                     const std::string& trigger_rule = "POLICY",
-                                                    std::uint64_t event_id = 0);
+                                                    std::uint64_t event_id = 0,
+                                                    const std::string& expected_sha256_hex = {});
     [[nodiscard]] EnforcementResult restore_file(const std::string& quarantine_id,
                                                  bool policy_allows_restore = true);
 

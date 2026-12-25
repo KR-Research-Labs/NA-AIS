@@ -93,6 +93,10 @@ public:
 
     // Exports an HMAC-authenticated checkpoint pin JSON (for off-host/NAS mirroring).
     [[nodiscard]] bool export_offhost_pin(const std::filesystem::path& pin_path) const;
+    // Independently verifies an exported offhost_pin.json HMAC with the supplied key.
+    [[nodiscard]] static bool verify_offhost_pin(const std::filesystem::path& pin_path,
+                                                 std::span<const std::uint8_t> key,
+                                                 VaultCheckpoint* cp_out = nullptr);
 
     [[nodiscard]] bool save_jsonl(const std::filesystem::path& path) const;
     [[nodiscard]] static bool append_jsonl_line(const std::filesystem::path& path, const VaultRecord& rec);
