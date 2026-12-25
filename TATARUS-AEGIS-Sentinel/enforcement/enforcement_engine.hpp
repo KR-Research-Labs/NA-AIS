@@ -95,6 +95,7 @@ public:
 private:
     bool allow_auto_action_locked(std::uint64_t now_ms) noexcept;
     std::size_t rollback_all_suspended_locked() noexcept;
+    bool persist_suspended_ledger_locked() const noexcept;
     bool persist_manifest_locked() const;
     bool append_wal_durable_locked(const std::string& phase,
                                    const std::string& qid,
@@ -107,6 +108,7 @@ private:
     std::filesystem::path quarantine_dir_;
     std::filesystem::path manifest_path_;
     std::filesystem::path wal_path_;
+    std::filesystem::path suspended_ledger_path_;
     std::vector<std::uint8_t> hmac_key_;
     std::unordered_map<std::uint32_t, ProcessIdentity> suspended_procs_;
     std::unordered_map<std::string, QuarantineEntry> quarantined_;

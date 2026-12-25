@@ -3,7 +3,7 @@
 **Datum:** 2026-12-25 (Aktualisierung nach Impact-Gating, allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **System:** Windows 11 x64 (`MSVC`, `C++23`, `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,26 MB`, SHA-256 `7f253c64fb4be57212bafae494fd22cd984139cde0dba05d10ba137e2084f33d`)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,30 MB`, SHA-256 `17a0ac1655f0693834ae0e62c8c5273970050e0c1ded61146894a82a1151aa23`)  
 **Früherer GitHub-Release-Stand:** `e673e5f` · `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
@@ -13,7 +13,7 @@
 | Testsuite | Ergebnis | Wichtige Messwerte |
 |---|---|---|
 | `tatarus_sdk_integration_test.exe` | **`PASS`** | `obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `mind_step=2`, `cortex=LOCAL_ZERO_LLM_SHADOW_READY`, `snapshot_roundtrip=OK` |
-| `sentinel_tests.exe` | **`44 / 44 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)` (`diff=6.5603e-09`), `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01` |
+| `sentinel_tests.exe` | **`46 / 46 PASS`** | Inkl. `Mycelia OpenCL GPU (gfx1034)` (`diff=6.5603e-09`), `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01` |
 | `sentinel_vi_suite.exe` | **`12 / 12 PASS`** | `100` Restarts / `10.001` Vault-Events, `4×250=1.000` parallel, Transactional Quarantine, PID-Reuse-Schutz |
 | `sentinel_real_e2e.exe` | **`PASS`** | Reale Loopback-TCP-Erfassung → automatische `BlockNetwork`-Entscheidung + Evidence Vault + WAL-Recovery |
 | `sentinel_collector.exe --self-test` | **`PASS`** | `valid_env=1`, `replay_blocked=1`, `bad_hmac_blocked=1` |
@@ -119,8 +119,8 @@ TACMR_Saved=true | SDK_Saved=true | RAM_KB=18744 (18.30 MiB) | ExitCode=0
 - **Frische Live-Installation (`25.12.2026 06:50`, `Observe`-Modus):** Live **`trust=TRUSTED_PUBLISHER`** auf Sysmon-Events bestätigt (`OmenCommandCenterBackground.exe -> sentinel_gui.exe` / `Explorer.EXE`, `UnbackedCallTrace`), **`0×`** Registry-/Temp-/FileDelete-Fehlalarme, durchgehend `DRY_RUN_OBSERVE`.
 - **Zustands-Delta, Live-Korrelation & Deduplizierung (`44/44`):** Live-Korrelation von Sysmon `EID 8`/`EID 10` (`target_pid`) in den RWX-Delta-Tracker (`record_external_mem_access` / `has_recent_external_mem_access`), dauerhafte Null-Baseline (`rwx_baselined_`) auch bei initial `0` RWX-Regionen (`RWX-LIVE-01`), ehrliche Meldung `Private RWX metadata unchanged: N` (nicht-kryptografischer FNV-1a-Fingerprint `fp=`, keine pauschale Behauptung unveränderter Speicherinhalte), `RWX-DELTA-01` sowie `EID 10`-Same-Edge-Deduplizierung im 5-s-Fenster (`EDGE-DEDUP-01`). Die Erkennungsarchitektur ist damit bereit zum Einfrieren.
 - **Härtungspaket (41/41):** Gemeinsamer Offline-Trust-Verifier (`WinVerifyTrust` + `CryptCATAdmin`) für Sysmon **und** RWX-Polling (`TRUST-01`, `TRUST-SYNC-01`), speicherbereichsgenaue CLR/JIT-Validierung per `VirtualQueryEx` ohne Pauschalausnahme (`JIT-01`), atomare Checkpoints + Auto-Recovery + `dwServiceSpecificExitCode` (`VAULT-CP-01`), Circuit-Breaker **inkl. automatischem Rollback** suspendierter Prozesse (`CIRCUIT-01`), Multi-Stage-Kill-Chain (`MULTISTAGE-01`) sowie `installer/SIGN_BINARIES.ps1`.
-- **Verbleibende Prioritäten nach dem Einfrieren der Erkennungsarchitektur (ehrlich offen):**
-  1. **Unabhängiger externer Recovery-Watchdog-Dienst:** Ein In-Process-Rollback (`EnforcementEngine::rollback_suspended_processes()`) ist implementiert und getestet; ein separater Out-of-Process-Watchdog steht noch aus.
-  2. **Verpflichtend authentifizierte Enforcement-Policy (Fail-Closed):** HMAC-Signier-/Prüf-CLI (`--sign-policy`/`--verify-policy`) existiert in `service/main.cpp`; der Pilotmodus akzeptiert jedoch weiterhin unsignierte Policies (`VALID_UNAUTHENTICATED_PILOT`).
-  3. **168-Stunden-Dauerbetrieb (`NOT_RUN`):** mit dokumentierten Kontrollversuchen.
-  4. **Isolierte Validierung des `Protect`-Modus:** in einer getrennten Testumgebung.
+- **Betriebshärtung & Validierung (2026-12-25, `46/46 PASS`):**
+  1. **Unabhängiger externer Recovery-Watchdog (`sentinel_watchdog.exe`):** Überwacht `service_heartbeat.txt` und `quarantine/suspended_ledger.tsv`, prüft `PID + creation_time_ft` gegen PID-Reuse und hebt hängengebliebene Suspendierungen bei Dienstausfall/Stale-Heartbeat automatisch per `NtResumeProcess` auf (`WATCHDOG-LEDGER-01` + isolierter Recovery-Test auf PID `20976` **`PASS`**).
+  2. **Verpflichtend authentifizierte Enforcement-Policy (Fail-Closed):** In `Protect`/`Containment` lehnt `load_network_policy(..., require_authenticated=true)` unsignierte oder manipulierte Policies strikt ab (`POLICY-AUTH-01`) und stuft automatisch in den sicheren `Observe`-Modus zurück (`FAIL_CLOSED_OBSERVE:INVALID_OR_TAMPERED`).
+  3. **Isolierte `Protect`-Validierung (`testlab/RUN_ISOLATED_PROTECT_VALIDATION.ps1`):** **`4 / 4 PASS`** (Fail-Closed-Downgrade, signierte Policy `VALID_AUTHENTICATED` im `Protect`-Modus, `sentinel_real_e2e.exe`, `sentinel_watchdog.exe --once`). Bericht: `VALIDATION/isolated_protect/isolated_protect_validation_20261225_072114.json`.
+  4. **168-Stunden-Soak-Test-Harness (`testlab/RUN_SOAK_168H.ps1`):** Reproduzierbarer Runner implementiert; **15-s-Live-Baseline** erfolgreich (`tick=742`, `RAM=23468 KB`, `drops=0`, `errors=0`), **vollständiger 168h-Lauf ehrlich noch `NOT_RUN`**.

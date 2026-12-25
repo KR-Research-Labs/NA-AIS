@@ -27,10 +27,13 @@ struct NetworkPolicy final {
 };
 
 // Loads persistent network policy with strict schema/brace/range validation
-// and optional HMAC-SHA256 authentication via `<path>.hmac`.
+// and HMAC-SHA256 authentication via `<path>.hmac`.
+// When require_authenticated is true (mandatory in Protect/Containment mode),
+// missing HMAC sidecar or empty key fails closed with InvalidOrTampered.
 [[nodiscard]] bool load_network_policy(const std::filesystem::path& path,
                                        NetworkPolicy& out,
-                                       std::span<const std::uint8_t> hmac_key = {}) noexcept;
+                                       std::span<const std::uint8_t> hmac_key = {},
+                                       bool require_authenticated = false) noexcept;
 
 [[nodiscard]] inline const char* to_string(PolicyLoadStatus s) noexcept {
     switch (s) {

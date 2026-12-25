@@ -81,6 +81,12 @@
               KeyPath="yes" />
       </Component>
 
+      <Component Id="CmpSentinelWatchdog" Guid="8F41C2A0-11D4-4E8B-9F12-140000000014">
+        <File Id="FileSentinelWatchdog"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_watchdog.exe"
+              KeyPath="yes" />
+      </Component>
+
       <Component Id="CmpSentinelTests" Guid="8F41C2A0-11D4-4E8B-9F12-140000000005">
         <File Id="FileSentinelTests"
               Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_tests.exe"

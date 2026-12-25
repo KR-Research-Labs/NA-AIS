@@ -582,6 +582,64 @@ int main() {
               "RWX-LIVE-01", "Live external access window correlates with zero-baseline first RWX transition");
     }
 
+    // POLICY-AUTH-01: Mandatory HMAC policy authentication fails closed when unsigned
+    {
+        const std::filesystem::path dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\policy_auth";
+        std::filesystem::create_directories(dir);
+        const auto pol_path = dir / "network_policy.json";
+        const std::string body = "{\"schema_version\":\"1.6.0\",\"blocked_ports\":[4444],\"blocked_ips\":[]}";
+        {
+            std::ofstream out(pol_path, std::ios::binary | std::ios::trunc);
+            out << body;
+        }
+        std::vector<std::uint8_t> key(32, 0x5A);
+        sentinel::config::NetworkPolicy p_fail, p_ok;
+        const bool unsigned_rejected = !sentinel::config::load_network_policy(pol_path, p_fail, key, true) &&
+                                       p_fail.status == sentinel::config::PolicyLoadStatus::InvalidOrTampered;
+        sentinel::Sha256Digest mac{};
+        (void)sentinel::crypto::hmac_sha256(
+            key,
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
+            mac);
+        {
+            std::ofstream mout(pol_path.string() + ".hmac", std::ios::binary | std::ios::trunc);
+            mout << sentinel::crypto::to_hex(mac) << "\n";
+        }
+        const bool signed_accepted = sentinel::config::load_network_policy(pol_path, p_ok, key, true) &&
+                                     p_ok.status == sentinel::config::PolicyLoadStatus::ValidAuthenticated;
+        check(unsigned_rejected && signed_accepted,
+              "POLICY-AUTH-01", "Fail-closed policy rejects unsigned file and accepts valid HMAC sidecar");
+    }
+
+    // WATCHDOG-LEDGER-01: suspend_process persists suspended_ledger.tsv and resume clears it
+    {
+        const std::filesystem::path qdir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\wd_ledger";
+        std::filesystem::create_directories(qdir);
+        sentinel::enforcement::EnforcementEngine enf(qdir);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        std::wstring cmd = L"cmd.exe /c ping -n 20 127.0.0.1 >nul";
+        bool ok = false;
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            sentinel::ProcessIdentity id{};
+            if (sentinel::enforcement::EnforcementEngine::query_live_process_identity(pi.dwProcessId, id)) {
+                const auto sres = enf.suspend_process(id, "ping_test_child.exe");
+                const auto ledger = qdir / "suspended_ledger.tsv";
+                const bool created = std::filesystem::exists(ledger);
+                const auto rres = enf.resume_process(pi.dwProcessId);
+                const bool cleared = !std::filesystem::exists(ledger);
+                ok = (sres.outcome == sentinel::EnforcementOutcome::Succeeded) && created &&
+                     (rres.outcome == sentinel::EnforcementOutcome::Succeeded) && cleared;
+            }
+            TerminateProcess(pi.hProcess, 0);
+            WaitForSingleObject(pi.hProcess, 2000);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        check(ok, "WATCHDOG-LEDGER-01", "Suspended process ledger persists on suspend and clears on resume");
+    }
+
     // Clean up test_tmp
     std::error_code ec;
     std::filesystem::remove_all("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp", ec);

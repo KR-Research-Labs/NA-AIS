@@ -73,6 +73,7 @@ EnforcementEngine::EnforcementEngine(std::filesystem::path quarantine_dir,
     : quarantine_dir_(std::move(quarantine_dir)),
       manifest_path_(quarantine_dir_ / "quarantine_manifest.tsv"),
       wal_path_(quarantine_dir_ / "quarantine_wal.tsv"),
+      suspended_ledger_path_(quarantine_dir_ / "suspended_ledger.tsv"),
       hmac_key_(std::move(hmac_key)) {
     if (hmac_key_.empty()) {
         hmac_key_.resize(32, 0);
@@ -367,6 +368,7 @@ EnforcementResult EnforcementEngine::suspend_process(const ProcessIdentity& expe
     }
 
     suspended_procs_[pid] = live;
+    (void)persist_suspended_ledger_locked();
     res.executed_action = PolicyAction::ContainProcess;
     res.action_state = ActionState::Verified;
     res.outcome = EnforcementOutcome::Succeeded;
@@ -420,6 +422,7 @@ EnforcementResult EnforcementEngine::resume_process(std::uint32_t pid) {
     }
 
     suspended_procs_.erase(pid);
+    (void)persist_suspended_ledger_locked();
     res.executed_action = PolicyAction::RecoverySafeMode;
     res.action_state = ActionState::RolledBack;
     res.outcome = EnforcementOutcome::Succeeded;
@@ -875,7 +878,41 @@ std::size_t EnforcementEngine::rollback_all_suspended_locked() noexcept {
     for (std::uint32_t pid : done) {
         suspended_procs_.erase(pid);
     }
+    if (!done.empty()) {
+        (void)persist_suspended_ledger_locked();
+    }
     return resumed;
+}
+
+bool EnforcementEngine::persist_suspended_ledger_locked() const noexcept {
+    try {
+        std::filesystem::create_directories(quarantine_dir_);
+        const std::filesystem::path tmp = suspended_ledger_path_.string() + ".tmp";
+        if (suspended_procs_.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(tmp, ec);
+            std::filesystem::remove(suspended_ledger_path_, ec);
+            return true;
+        }
+        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        const std::uint64_t now_ms = clock::now_unix_ms();
+        std::ostringstream oss;
+        for (const auto& [pid, id] : suspended_procs_) {
+            oss << pid << "\t" << id.creation_time_ft << "\t" << now_ms << "\n";
+        }
+        const std::string data = oss.str();
+        DWORD written = 0;
+        const BOOL wok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+        const BOOL fok = wok ? FlushFileBuffers(h) : FALSE;
+        CloseHandle(h);
+        if (!wok || !fok || written != data.size()) return false;
+        return MoveFileExW(tmp.c_str(), suspended_ledger_path_.c_str(),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    } catch (...) {
+        return false;
+    }
 }
 
 bool EnforcementEngine::allow_auto_action_locked(std::uint64_t now_ms) noexcept {

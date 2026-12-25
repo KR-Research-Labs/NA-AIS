@@ -9,9 +9,9 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-set(AI_SHIELD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/AI-Shield")
-set(TATARUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/TATARUS-Research")
-set(OPENCL_INC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/CC_OpenCl_Enterprise")
+set(AI_SHIELD_DIR "H:/AI_Secure/AI-Shield")
+set(TATARUS_DIR "H:/AI_Secure/TATARUS-Research")
+set(OPENCL_INC_DIR "H:/AI_Secure/CC_OpenCl_Enterprise")
 
 # ==============================================================================
 # 1. AI-Shield Core (Apache 2.0, compiled read-only from H:\AI_Secure\AI-Shield)
@@ -111,6 +111,12 @@ add_executable(sentinel_verify tools/sentinel_verify.cpp)
 target_link_libraries(sentinel_verify PRIVATE sentinel_core)
 if(MSVC)
     target_compile_options(sentinel_verify PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
+endif()
+
+add_executable(sentinel_watchdog watchdog/main.cpp)
+target_link_libraries(sentinel_watchdog PRIVATE sentinel_core)
+if(MSVC)
+    target_compile_options(sentinel_watchdog PRIVATE /W4 /WX /permissive- /sdl /GS /EHsc)
 endif()
 
 add_executable(sentinel_gui WIN32 gui/main.cpp)

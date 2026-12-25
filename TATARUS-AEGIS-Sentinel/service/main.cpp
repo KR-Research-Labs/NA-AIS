@@ -306,6 +306,7 @@ int main(int argc, char* argv[]) {
     bool run_scm = false;
     bool enable_etw = true;
     bool enable_sysmon = true;
+    bool allow_unsigned_pilot = false;
     bool do_install_svc = false;
     bool do_uninstall_svc = false;
     sentinel::OperatingMode mode = sentinel::OperatingMode::Observe;
@@ -330,6 +331,8 @@ int main(int argc, char* argv[]) {
             enable_etw = false;
         } else if (arg == "--no-sysmon") {
             enable_sysmon = false;
+        } else if (arg == "--allow-unsigned-pilot") {
+            allow_unsigned_pilot = true;
         } else if (arg == "--install-service") {
             do_install_svc = true;
         } else if (arg == "--uninstall-service") {
@@ -484,10 +487,21 @@ int main(int argc, char* argv[]) {
         if (net_policy_path.empty()) {
             net_policy_path = runtime_dir.parent_path() / "config" / "network_policy.json";
         }
+        const bool require_auth_policy =
+            (mode == sentinel::OperatingMode::Protect || mode == sentinel::OperatingMode::Containment) &&
+            !allow_unsigned_pilot;
         sentinel::config::NetworkPolicy net_pol;
-        const bool pol_ok = sentinel::config::load_network_policy(net_policy_path, net_pol, key_mgr.active_key());
-        const std::string policy_status = sentinel::config::to_string(net_pol.status);
-        if (pol_ok) {
+        const bool pol_ok = sentinel::config::load_network_policy(
+            net_policy_path, net_pol, key_mgr.active_key(), require_auth_policy);
+        std::string policy_status = sentinel::config::to_string(net_pol.status);
+        if (require_auth_policy && (!pol_ok || net_pol.status != sentinel::config::PolicyLoadStatus::ValidAuthenticated)) {
+            std::cerr << "[INTEGRITY_ALARM] Fail-closed: " << sentinel::to_string(mode)
+                      << " mode requires an HMAC-authenticated policy (status=" << policy_status
+                      << ", detail=" << net_pol.error_detail
+                      << "). Downgrading to safe Observe mode!\n";
+            mode = sentinel::OperatingMode::Observe;
+            policy_status = "FAIL_CLOSED_OBSERVE:" + policy_status;
+        } else if (pol_ok) {
             for (const auto p : net_pol.blocked_ports) {
                 sensors.add_blocked_network_port(p);
             }
@@ -732,6 +746,23 @@ int main(int argc, char* argv[]) {
                 MoveFileExW(tmp_path.c_str(), live_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
                 if (!std::filesystem::exists(tmp_path)) { ren_ec.clear(); break; }
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            // Write compact atomic heartbeat for out-of-process sentinel_watchdog.exe
+            {
+                sentinel::ProcessIdentity self_id{};
+                (void)sentinel::enforcement::EnforcementEngine::query_live_process_identity(GetCurrentProcessId(), self_id);
+                const auto hb_tmp = runtime_dir / "service_heartbeat.txt.tmp";
+                const auto hb_path = runtime_dir / "service_heartbeat.txt";
+                std::ofstream hbout(hb_tmp, std::ios::binary | std::ios::trunc);
+                if (hbout.is_open()) {
+                    hbout << snap.timestamp_unix_ms << "|"
+                          << self_id.pid << "|"
+                          << self_id.creation_time_ft << "|"
+                          << sentinel::to_string(mode) << "|"
+                          << enforcer.suspended_count() << "\n";
+                    hbout.close();
+                    MoveFileExW(hb_tmp.c_str(), hb_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+                }
             }
 
             if (max_ticks > 0 && tick >= max_ticks) {

@@ -9,7 +9,8 @@ namespace sentinel::config {
 
 bool load_network_policy(const std::filesystem::path& path,
                          NetworkPolicy& out,
-                         std::span<const std::uint8_t> hmac_key) noexcept {
+                         std::span<const std::uint8_t> hmac_key,
+                         bool require_authenticated) noexcept {
     out = NetworkPolicy{};
     out.source_path = path.string();
     try {
@@ -54,11 +55,12 @@ bool load_network_policy(const std::filesystem::path& path,
             return false;
         }
 
-        // Verify optional HMAC sidecar when key is provided
+        // Verify HMAC sidecar when key is provided (mandatory when require_authenticated == true)
         bool authenticated = false;
         std::filesystem::path mac_path = path;
         mac_path += ".hmac";
-        if (!hmac_key.empty() && std::filesystem::exists(mac_path, ec)) {
+        const bool mac_exists = std::filesystem::exists(mac_path, ec);
+        if (!hmac_key.empty() && mac_exists) {
             std::ifstream min(mac_path, std::ios::binary);
             std::string mac_hex;
             min >> mac_hex;
@@ -74,6 +76,12 @@ bool load_network_policy(const std::filesystem::path& path,
                 return false;
             }
             authenticated = true;
+        } else if (require_authenticated) {
+            out.status = PolicyLoadStatus::InvalidOrTampered;
+            out.error_detail = hmac_key.empty()
+                ? "Policy authentication key missing (fail-closed)"
+                : "Mandatory policy HMAC sidecar missing (fail-closed)";
+            return false;
         }
 
         // Require schema_version field

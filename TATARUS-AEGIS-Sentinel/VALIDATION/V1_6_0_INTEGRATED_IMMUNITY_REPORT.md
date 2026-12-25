@@ -3,7 +3,7 @@
 **Datum:** 2026-12-25 (Aktualisiert nach allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **Zielplattform:** Windows 11 x64 (`C++23`, MSVC `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,26 MB`, SHA-256 `7f253c64fb4be57212bafae494fd22cd984139cde0dba05d10ba137e2084f33d`)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,30 MB`, SHA-256 `17a0ac1655f0693834ae0e62c8c5273970050e0c1ded61146894a82a1151aa23`)  
 **GitHub-Release:** `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
@@ -25,7 +25,7 @@ Version 1.6.0 ersetzt die frühere Einzeldatei-Einbindung durch die **vollständ
 | Testsuite | Ergebnis |
 |---|---|
 | `tatarus_sdk_integration_test` | **`PASS`** (`obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `snapshot_roundtrip=OK`) |
-| `sentinel_tests` | **`44 / 44 PASS`** (inkl. `OpenCL GPU gfx1034`, `IMPACT-01/02`, `SYSMON-01/02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`) |
+| `sentinel_tests` | **`46 / 46 PASS`** (inkl. `OpenCL GPU gfx1034`, `IMPACT-01/02`, `SYSMON-01/02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`, `RWX-DELTA-01`, `RWX-LIVE-01`, `EDGE-DEDUP-01`, `POLICY-AUTH-01`, `WATCHDOG-LEDGER-01`) |
 | `sentinel_vi_suite` | **`12 / 12 PASS`** |
 | `sentinel_real_e2e` | **`PASS`** (reale Loopback-Erfassung → `BlockNetwork` + Vault-Prüfung + WAL-Recovery) |
 | `sentinel_collector --self-test` | **`PASS`** |
@@ -56,9 +56,9 @@ Lauf: `run_1798148244_seed202612241400` (nach Prüfstandkorrektur von `SleepEx` 
 
 ## 4. Bekannte ehrliche Grenzen
 
-- Der autonome Netzwerkblock basiert auf der deterministischen Policy-Engine (`VALID_UNAUTHENTICATED_PILOT`); eine verpflichtend authentifizierte Policy (Fail-Closed) sowie ein unabhängiger externer Recovery-Watchdog stehen als nächste Betriebsmeilensteine an.
+- **Fail-Closed Policy & externer Watchdog umgesetzt:** `Protect`/`Containment` erzwingt ab sofort eine HMAC-signierte Policy (`FAIL_CLOSED_OBSERVE` bei fehlender/ungültiger Signatur, `POLICY-AUTH-01`), und `sentinel_watchdog.exe` hebt suspendierte Prozesse aus `quarantine/suspended_ledger.tsv` bei Dienstausfall/Stale-Heartbeat identitätsgebunden auf (`WATCHDOG-LEDGER-01`).
+- **Isolierte `Protect`-Validierung (`RUN_ISOLATED_PROTECT_VALIDATION.ps1`):** **`4 / 4 PASS`**; **168h-Soak-Runner (`RUN_SOAK_168H.ps1`):** bereit inkl. 15-s-Baseline (`RAM=23468 KB`, `drops=0`, `errors=0`), echter 168h-Dauerlauf bleibt ehrlich **`NOT_RUN`**.
 - Live-`EID 8/10` → RWX-Korrelation und dauerhafte Null-Baseline (`rwx_baselined_`) sind vollständig integriert (`RWX-LIVE-01`). Die Meldung `Private RWX metadata unchanged: N` bezieht sich ehrlich auf Metadaten (FNV-1a-Fingerprint `fp=` ist ein schneller Vergleichswert, kein kryptografischer Manipulationsnachweis).
-- Die Erkennungsarchitektur ist bereit zum Einfrieren; offen bleiben: unabhängiger Recovery-Watchdog, verpflichtend authentifizierte Policy, 168-Stunden-Dauerbetrieb (`NOT_RUN`) und isolierte `Protect`-Modus-Validierung.
 - Das vollständige `TATARUS SDK v4.0.0` läuft im abgesicherten `Shadow`-Modus (`shadow_only: true`) und greift nicht direkt in destruktive Blockierungsentscheidungen ein.
 - `ATLAS-04` wird zuverlässig als Prozess beobachtet, aber noch nicht als APC-Technik klassifiziert.
 - Unsignierte Kernel-Treiber in der `KernelLab`-Edition werden durch Windows 11 DSE (`Error 577`) blockiert und nicht automatisch geladen.
