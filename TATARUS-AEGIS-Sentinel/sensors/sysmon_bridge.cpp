@@ -269,7 +269,48 @@ std::string ProcessIdentityResolver::extract_sha256_from_hashes(const std::strin
     }
 }
 
-bool ProcessIdentityResolver::query_authenticode_offline(const std::string& path_utf8,
+std::uint64_t ProcessIdentityResolver::extract_unknown_frame_address(const std::string& trace_raw) noexcept {
+    try {
+        if (trace_raw.empty()) return 0;
+        const std::string lower = to_lower_ascii(trace_raw);
+        const auto pos = lower.find("unknown(");
+        if (pos == std::string::npos) return 0;
+        auto start = pos + 8;
+        const auto end = lower.find(')', start);
+        if (end == std::string::npos || end <= start) return 0;
+        std::string hex = lower.substr(start, end - start);
+        if (hex.rfind("0x", 0) == 0) hex = hex.substr(2);
+        return static_cast<std::uint64_t>(std::strtoull(hex.c_str(), nullptr, 16));
+    } catch (...) {
+        return 0;
+    }
+}
+
+bool ProcessIdentityResolver::verify_jit_exec_region(std::uint32_t pid, std::uint64_t addr) noexcept {
+    if (pid == 0 || addr == 0) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    const SIZE_T got = VirtualQueryEx(h, reinterpret_cast<LPCVOID>(static_cast<std::uintptr_t>(addr)),
+                                      &mbi, sizeof(mbi));
+    CloseHandle(h);
+    if (got != sizeof(mbi)) return false;
+    if (mbi.State != MEM_COMMIT || mbi.Type != MEM_PRIVATE) return false;
+    return (mbi.Protect == PAGE_EXECUTE_READ ||
+            mbi.Protect == PAGE_EXECUTE_READWRITE ||
+            mbi.Protect == PAGE_EXECUTE_WRITECOPY);
+}
+
+bool ProcessIdentityResolver::is_verified_clr_jit_frame(bool clr_loaded,
+                                                        std::uint32_t src_pid,
+                                                        const std::string& call_trace) noexcept {
+    if (!clr_loaded) return false;
+    const std::uint64_t addr = extract_unknown_frame_address(call_trace);
+    if (addr == 0) return false;
+    return verify_jit_exec_region(src_pid, addr);
+}
+
+bool ProcessIdentityResolver::verify_image_trust_offline(const std::string& path_utf8,
                                                          bool& is_signed,
                                                          bool& sig_valid,
                                                          bool& trusted_pub) noexcept {
@@ -412,7 +453,7 @@ void ProcessIdentityResolver::record_from_eid1(const SysmonEvent& ev) {
         }
     }
     if (!key_path.empty() && !trusted_pub) {
-        (void)query_authenticode_offline(ev.image, is_signed, sig_valid, trusted_pub);
+        (void)verify_image_trust_offline(ev.image, is_signed, sig_valid, trusted_pub);
     }
     TrustStatus ts = TrustStatus::Unknown;
     if (trusted_pub) ts = TrustStatus::TrustedPublisher;
@@ -495,7 +536,7 @@ ProcessIdentityResolver::CachedIdentity ProcessIdentityResolver::resolve(
             }
         }
         if (!cached) {
-            (void)query_authenticode_offline(res.image_path, res.is_signed, res.signature_valid, res.trusted_publisher);
+            (void)verify_image_trust_offline(res.image_path, res.is_signed, res.signature_valid, res.trusted_publisher);
             std::lock_guard<std::mutex> lock(mu_);
             if (path_trust_cache_.size() > 4096) path_trust_cache_.clear();
             path_trust_cache_[key_path] = std::make_tuple(res.is_signed, res.signature_valid, res.trusted_publisher, res.sha256_hex);
@@ -670,9 +711,10 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             const bool write_or_thread = (mask & (0x0002u | 0x0008u | 0x0020u)) != 0;
             const bool unbacked = has_unbacked_calltrace(sev.call_trace);
             ev.unbacked_calltrace = unbacked;
-            if (write_or_thread && unbacked && src.jit_runtime_loaded) {
-                // Confirmed CLR/JIT runtime (clr.dll/coreclr.dll loaded): UNKNOWN() frames are
-                // expected JIT code — keep visible as suspicion without fake impact escalation.
+            if (write_or_thread && unbacked &&
+                ProcessIdentityResolver::is_verified_clr_jit_frame(src.jit_runtime_loaded, src.pid, sev.call_trace)) {
+                // Only downgraded when clr/coreclr is loaded AND the concrete UNKNOWN(<addr>) frame
+                // address is verified in a committed private executable region (never a blanket exemption!).
                 ev.is_impact_evidence = false;
                 ev.detail = "Sysmon EID 10 ProcessAccess (UnbackedCallTrace-JIT): edge=" + ev.causal_edge +
                             " access=" + sev.granted_access;

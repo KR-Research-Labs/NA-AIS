@@ -1,4 +1,5 @@
 #include "windows_sensors.hpp"
+#include "sysmon_bridge.hpp"
 #include "../core/sentinel_clock.hpp"
 #include "../core/sentinel_crypto.hpp"
 #include "../adapters/cerberus/cerberus_adapter.hpp"
@@ -80,31 +81,14 @@ const char* tcp_state_name(DWORD s) noexcept {
     }
 }
 
-bool verify_authenticode_cached(const std::wstring& path,
+bool verify_authenticode_cached(const std::wstring&,
                                 std::unordered_map<std::string, bool>& cache,
                                 const std::string& path_utf8) {
     const auto it = cache.find(path_utf8);
     if (it != cache.end()) return it->second;
 
-    WINTRUST_FILE_INFO fi{};
-    fi.cbStruct = sizeof(fi);
-    fi.pcwszFilePath = path.c_str();
-
-    WINTRUST_DATA wd{};
-    wd.cbStruct = sizeof(wd);
-    wd.dwUIChoice = WTD_UI_NONE;
-    wd.fdwRevocationChecks = WTD_REVOKE_NONE; // Offline, zero cloud dependency
-    wd.dwUnionChoice = WTD_CHOICE_FILE;
-    wd.pFile = &fi;
-    wd.dwStateAction = WTD_STATEACTION_VERIFY;
-    wd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
-
-    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    const LONG status = WinVerifyTrust(nullptr, &policy, &wd);
-    wd.dwStateAction = WTD_STATEACTION_CLOSE;
-    WinVerifyTrust(nullptr, &policy, &wd);
-
-    const bool trusted = (status == ERROR_SUCCESS);
+    bool is_signed = false, sig_valid = false, trusted = false;
+    (void)ProcessIdentityResolver::verify_image_trust_offline(path_utf8, is_signed, sig_valid, trusted);
     if (cache.size() < 2048) {
         cache[path_utf8] = trusted;
     }
@@ -382,6 +366,7 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
             ev.session_id = proc.session_id;
             ev.process_name = proc.name;
             ev.image_path = proc.path;
+            ev.sha256_hex = proc.sha256_hex;
             ev.trust_status = proc.trust_status;
             ev.signed_trusted = proc.signed_trusted;
             ev.is_signed = proc.is_signed;

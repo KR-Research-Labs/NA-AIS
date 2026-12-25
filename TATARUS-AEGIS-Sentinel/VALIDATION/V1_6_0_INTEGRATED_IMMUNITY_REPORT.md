@@ -3,7 +3,7 @@
 **Datum:** 2026-12-25 (Aktualisiert nach allowlist-freier Kausalanalyse & Safety-Fix)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **Zielplattform:** Windows 11 x64 (`C++23`, MSVC `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,24 MB`, SHA-256 `d63641df15f45f2c3bdabea9fad3e87804c7a7c350c73c9dafe075f435090952`)  
+**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,25 MB`, SHA-256 `d570c08b35e346b93dfb2f19198ba76bb1e07c95315ad6200f2655d1f1a067ac`)  
 **GitHub-Release:** `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
@@ -25,7 +25,7 @@ Version 1.6.0 ersetzt die frühere Einzeldatei-Einbindung durch die **vollständ
 | Testsuite | Ergebnis |
 |---|---|
 | `tatarus_sdk_integration_test` | **`PASS`** (`obs=2`, `pred=2`, `benign=1`, `violations=1`, `sleep_cycles=1`, `wm=1`, `snapshot_roundtrip=OK`) |
-| `sentinel_tests` | **`40 / 40 PASS`** (inkl. `OpenCL GPU gfx1034`, `IMPACT-01/02`, `SYSMON-01/02`, `SAFE-01`, `REG-01`, `TRUST-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`) |
+| `sentinel_tests` | **`41 / 41 PASS`** (inkl. `OpenCL GPU gfx1034`, `IMPACT-01/02`, `SYSMON-01/02`, `SAFE-01`, `REG-01`, `TRUST-01`, `TRUST-SYNC-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`) |
 | `sentinel_vi_suite` | **`12 / 12 PASS`** |
 | `sentinel_real_e2e` | **`PASS`** (reale Loopback-Erfassung → `BlockNetwork` + Vault-Prüfung + WAL-Recovery) |
 | `sentinel_collector --self-test` | **`PASS`** |

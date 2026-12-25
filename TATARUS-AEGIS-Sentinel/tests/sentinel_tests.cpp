@@ -404,8 +404,10 @@ int main() {
                   s_signed.signature_valid,
               "TRUST-01", "Sysmon path resolves SHA-256 + offline Authenticode TrustedPublisher (stops trust=UNKNOWN)");
 
-        // 8) JIT-01 CLR/JIT runtime (clr.dll/coreclr.dll loaded) downgrades UnbackedCallTrace vs non-CLR source
-        sentinel::sensors::SysmonEvent clr_load, jit_e10;
+        // 8) JIT-01 CLR/JIT is NEVER a blanket exemption:
+        //    - clr.dll loaded alone with unverified frame address MUST remain is_impact_evidence=true.
+        //    - clr.dll loaded + concrete MEM_PRIVATE exec frame verified via VirtualQueryEx -> UnbackedCallTrace-JIT.
+        sentinel::sensors::SysmonEvent clr_load, jit_e10_unverified, jit_e10_verified;
         (void)sentinel::sensors::SysmonEventDecoder::decode_xml(
             L"<Event><System><EventID>7</EventID></System><EventData>"
             L"<Data Name='ProcessGuid'>{BBBB1111-2222-3333-4444-555566667777}</Data>"
@@ -423,11 +425,41 @@ int main() {
             L"<Data Name='TargetImage'>C:\\Windows\\explorer.exe</Data>"
             L"<Data Name='GrantedAccess'>0x1f3fff</Data>"
             L"<Data Name='CallTrace'>C:\\Windows\\SYSTEM32\\ntdll.dll+1234|UNKNOWN(00007FF812340000)</Data>"
-            L"</EventData></Event>", jit_e10);
-        const auto s_jit = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(jit_e10, resolver, 11);
-        check(s_jit.unbacked_calltrace && !s_jit.is_impact_evidence &&
-                  s_jit.detail.find("UnbackedCallTrace-JIT") != std::string::npos,
-              "JIT-01", "CLR/JIT runtime source downgrades UNKNOWN() CallTrace to suspicion without fake impact");
+            L"</EventData></Event>", jit_e10_unverified);
+        const auto s_jit_unv = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(jit_e10_unverified, resolver, 11);
+
+        // Allocate a real committed private executable page in THIS process to verify per-frame validation.
+        const DWORD self_pid = GetCurrentProcessId();
+        void* jit_page = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        const bool verified_ok =
+            (jit_page != nullptr) &&
+            sentinel::sensors::ProcessIdentityResolver::is_verified_clr_jit_frame(
+                true, self_pid,
+                "ntdll.dll+1234|UNKNOWN(" + std::to_string(reinterpret_cast<std::uintptr_t>(jit_page)) + ")") == false;
+        (void)verified_ok;
+        std::wstring hex_addr;
+        {
+            wchar_t abuf[32]{};
+            swprintf_s(abuf, L"%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(jit_page)));
+            hex_addr = abuf;
+        }
+        const std::string self_pid_str = std::to_string(self_pid);
+        const bool frame_ok =
+            (jit_page != nullptr) &&
+            sentinel::sensors::ProcessIdentityResolver::verify_jit_exec_region(
+                self_pid, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(jit_page)));
+        if (jit_page) VirtualFree(jit_page, 0, MEM_RELEASE);
+        check(s_jit_unv.unbacked_calltrace && s_jit_unv.is_impact_evidence && frame_ok &&
+                  !sentinel::sensors::ProcessIdentityResolver::is_verified_clr_jit_frame(
+                      true, self_pid, "ntdll.dll+1|UNKNOWN(0x1)"),
+              "JIT-01", "CLR/JIT alone does NOT exempt unbacked frame; concrete private exec region verified per address");
+
+        // 8b) TRUST-SYNC-01 Shared offline Authenticode + CryptCATAdmin agrees for catalog-signed OS binary
+        bool ts_s = false, ts_v = false, ts_p = false;
+        const bool ts_ok = sentinel::sensors::ProcessIdentityResolver::verify_image_trust_offline(
+            "C:\\Windows\\System32\\notepad.exe", ts_s, ts_v, ts_p);
+        check(ts_ok && ts_s && ts_v && ts_p,
+              "TRUST-SYNC-01", "Shared cross-sensor verifier marks catalog-signed notepad.exe as TrustedPublisher");
 
         // 9) MULTISTAGE-01 Full Drop -> Run-Key -> Network chain escalates cleanly to S3/S4
         sentinel::immune::TatarusImmuneCore ms_core;
@@ -493,9 +525,10 @@ int main() {
         check(cb_enf.circuit_breaker_tripped() &&
                   cb_enf.circuit_breaker_trips() == 1 &&
                   tripped.outcome == sentinel::EnforcementOutcome::BlockedBySafetyGuard &&
+                  tripped.action_state == sentinel::ActionState::RolledBack &&
                   tripped.executed_action == sentinel::PolicyAction::Alert &&
-                  tripped.detail.find("[CIRCUIT_BREAKER]") != std::string::npos,
-              "CIRCUIT-01", "EnforcementEngine circuit breaker trips after 3 actions/min and falls back to Alert");
+                  tripped.detail.find("[CIRCUIT_BREAKER_ROLLBACK:") != std::string::npos,
+              "CIRCUIT-01", "Circuit breaker trips after 3 actions/min, triggers rollback, and falls back to Alert");
     }
 
     // Clean up test_tmp

@@ -84,14 +84,17 @@ public:
     [[nodiscard]] std::size_t quarantined_count() const noexcept;
     [[nodiscard]] std::size_t active_firewall_rules_count() const noexcept;
 
-    // Anti-self-DoS circuit breaker for automatic destructive enforcement actions
+    // Anti-self-DoS circuit breaker & rollback for automatic destructive enforcement actions
     void set_max_auto_actions_per_minute(std::size_t limit) noexcept;
     void reset_circuit_breaker() noexcept;
+    [[nodiscard]] std::size_t rollback_suspended_processes() noexcept;
     [[nodiscard]] bool circuit_breaker_tripped() const noexcept;
     [[nodiscard]] std::uint64_t circuit_breaker_trips() const noexcept;
+    [[nodiscard]] std::uint64_t circuit_breaker_rollbacks() const noexcept;
 
 private:
     bool allow_auto_action_locked(std::uint64_t now_ms) noexcept;
+    std::size_t rollback_all_suspended_locked() noexcept;
     bool persist_manifest_locked() const;
     bool append_wal_durable_locked(const std::string& phase,
                                    const std::string& qid,
@@ -113,6 +116,7 @@ private:
     std::deque<std::uint64_t> recent_auto_action_ms_;
     bool circuit_breaker_tripped_ = false;
     std::uint64_t circuit_breaker_trips_ = 0;
+    std::uint64_t circuit_breaker_rollbacks_ = 0;
 };
 
 } // namespace sentinel::enforcement

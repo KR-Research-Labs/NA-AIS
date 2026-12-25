@@ -748,10 +748,12 @@ EnforcementResult EnforcementEngine::execute(PolicyAction authorized_action,
         authorized_action == PolicyAction::BlockNetwork) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!allow_auto_action_locked(clock::now_unix_ms())) {
+            const std::size_t resumed = rollback_all_suspended_locked();
             res.executed_action = PolicyAction::Alert;
-            res.action_state = ActionState::Failed;
+            res.action_state = ActionState::RolledBack;
             res.outcome = EnforcementOutcome::BlockedBySafetyGuard;
-            res.detail = "[CIRCUIT_BREAKER] Rate limit exceeded (>" +
+            res.detail = "[CIRCUIT_BREAKER_ROLLBACK: resumed=" + std::to_string(resumed) +
+                         "] Rate limit exceeded (>" +
                          std::to_string(max_auto_actions_per_min_) +
                          " destructive actions/min); fell back to Alert to prevent self-DoS";
             return res;
@@ -831,6 +833,49 @@ bool EnforcementEngine::circuit_breaker_tripped() const noexcept {
 std::uint64_t EnforcementEngine::circuit_breaker_trips() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     return circuit_breaker_trips_;
+}
+
+std::uint64_t EnforcementEngine::circuit_breaker_rollbacks() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return circuit_breaker_rollbacks_;
+}
+
+std::size_t EnforcementEngine::rollback_suspended_processes() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return rollback_all_suspended_locked();
+}
+
+std::size_t EnforcementEngine::rollback_all_suspended_locked() noexcept {
+    if (suspended_procs_.empty()) return 0;
+    auto fn = resolve_nt_fn("NtResumeProcess");
+    if (!fn) return 0;
+    std::size_t resumed = 0;
+    std::vector<std::uint32_t> done;
+    for (const auto& [pid, expected] : suspended_procs_) {
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME, FALSE, pid);
+        if (!h) {
+            done.push_back(pid);
+            continue;
+        }
+        ProcessIdentity live{};
+        live.pid = pid;
+        FILETIME ft_c{}, ft_e{}, ft_k{}, ft_u{};
+        if (GetProcessTimes(h, &ft_c, &ft_e, &ft_k, &ft_u)) {
+            live.creation_time_ft =
+                (static_cast<std::uint64_t>(ft_c.dwHighDateTime) << 32U) |
+                static_cast<std::uint64_t>(ft_c.dwLowDateTime);
+        }
+        if (expected.matches(live) && fn(h) == 0) {
+            ++resumed;
+            ++circuit_breaker_rollbacks_;
+            done.push_back(pid);
+        }
+        CloseHandle(h);
+    }
+    for (std::uint32_t pid : done) {
+        suspended_procs_.erase(pid);
+    }
+    return resumed;
 }
 
 bool EnforcementEngine::allow_auto_action_locked(std::uint64_t now_ms) noexcept {

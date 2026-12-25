@@ -73,12 +73,22 @@ public:
     [[nodiscard]] CachedIdentity resolve(const std::string& guid, std::uint32_t pid, const std::string& fallback_image);
     void forget_guid(const std::string& guid);
 
+    // Shared cross-sensor offline trust verifier (embedded Authenticode + Windows catalog CryptCATAdmin).
+    // Used by BOTH SysmonEventReader and WindowsSensorSuite so identical PID+CT never flip trust_status.
+    [[nodiscard]] static bool verify_image_trust_offline(const std::string& path_utf8,
+                                                         bool& is_signed,
+                                                         bool& sig_valid,
+                                                         bool& trusted_pub) noexcept;
+
+    // Per-frame CLR/JIT validation: clr.dll/coreclr.dll alone is NEVER a blanket exception!
+    [[nodiscard]] static std::uint64_t extract_unknown_frame_address(const std::string& trace_raw) noexcept;
+    [[nodiscard]] static bool verify_jit_exec_region(std::uint32_t pid, std::uint64_t addr) noexcept;
+    [[nodiscard]] static bool is_verified_clr_jit_frame(bool clr_loaded,
+                                                        std::uint32_t src_pid,
+                                                        const std::string& call_trace) noexcept;
+
 private:
     static std::uint64_t query_live_creation_time_ft(std::uint32_t pid) noexcept;
-    static bool query_authenticode_offline(const std::string& path_utf8,
-                                           bool& is_signed,
-                                           bool& sig_valid,
-                                           bool& trusted_pub) noexcept;
     static std::string extract_sha256_from_hashes(const std::string& hashes) noexcept;
     std::mutex mu_;
     std::unordered_map<std::string, CachedIdentity> by_guid_;
