@@ -1,9 +1,11 @@
-# TATARUS AEGIS Sentinel v1.6.0 — PowerShell 5.1 Befehlsreferenz
+# NA-AIS (v1.6.0) — PowerShell 5.1 Befehlsreferenz
+
+**NA-AIS** = *Neurobiologically Inspired Adaptive Artificial Immune System for Windows* (ehemals *TATARUS AEGIS Sentinel*).
 
 Alle Befehle in dieser Datei sind für **Windows PowerShell 5.1** (`powershell.exe`) geprüft und enthalten **keine** PowerShell-7-spezifische Syntax (`&&`, `||`, `??`, `?:`).
 
 > [!IMPORTANT]
-> **Update-Regel (`AGENTS.md`):** Für Updates keine einzelnen `.exe`-Dateien manuell per `Copy-Item` überschreiben, sondern immer eine **vollständig neu gebaute MSI** (`release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi`) installieren.
+> **Update-Regel (`AGENTS.md`):** Für Updates keine einzelnen `.exe`-Dateien manuell per `Copy-Item` überschreiben, sondern immer eine **vollständig neu gebaute MSI** (`release\NA-AIS-1.6.0-x64.msi`) installieren.
 
 ---
 
@@ -11,7 +13,7 @@ Alle Befehle in dieser Datei sind für **Windows PowerShell 5.1** (`powershell.e
 
 ### Status aller zugehörigen Dienste anzeigen *(ohne Admin lesbar)*
 ```powershell
-Get-Service -Name TatarusAegisSentinel, TatarusAegisCollector, TatarusAegisWatchdog, sysmon64 -ErrorAction SilentlyContinue |
+Get-Service -Name NaAisService, NaAisCollector, NaAisWatchdog, sysmon64 -ErrorAction SilentlyContinue |
   Format-Table Name, Status, StartType -AutoSize
 ```
 Zeigt den aktuellen Zustand (`Running`/`Stopped`) und den Starttyp (`Automatic`/`Manual`) des Hauptdienstes, des Evidence-Collectors und von Sysmon.
@@ -19,14 +21,14 @@ Zeigt den aktuellen Zustand (`Running`/`Stopped`) und den Starttyp (`Automatic`/
 ### Dienste starten *(Administrator erforderlich)*
 ```powershell
 Start-Service -Name sysmon64
-Start-Service -Name TatarusAegisCollector
-Start-Service -Name TatarusAegisSentinel
+Start-Service -Name NaAisCollector
+Start-Service -Name NaAisService
 ```
 
 ### Dienste sauber stoppen *(Administrator erforderlich)*
 ```powershell
-Stop-Service -Name TatarusAegisSentinel
-Stop-Service -Name TatarusAegisCollector
+Stop-Service -Name NaAisService
+Stop-Service -Name NaAisCollector
 ```
 > [!WARNING]
 > **Kein `Stop-Service -Force` oder hartes Beenden (`taskkill /F`)** im Normalbetrieb verwenden. Ein sauberer Stopp lässt den Dienst noch seinen letzten `Evidence Vault`-Checkpoint und die `TACMR`/`SDK`-Snapshots atomar wegschreiben.
@@ -37,7 +39,7 @@ Stop-Service -Name TatarusAegisCollector
 
 ### Kompakte Übersicht ausgeben *(ohne Admin)*
 ```powershell
-$j = Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\live_state.json" -Raw | ConvertFrom-Json
+$j = Get-Content "C:\ProgramData\NA-AIS\runtime\live_state.json" -Raw | ConvertFrom-Json
 "VERSION   : $($j.version) ($($j.codename))"
 "MODE      : $($j.mode) | STATE: $($j.immune_state) | TICK: $($j.tick)"
 "RAM       : $($j.working_set_kb) KB ($([Math]::Round($j.working_set_kb / 1024, 2)) MiB)"
@@ -52,7 +54,7 @@ $j = Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\live_state.json"
 
 ### Aktuelle vier Bewertungsgrößen je Prozess anzeigen *(ohne Admin)*
 ```powershell
-$j = Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\live_state.json" -Raw | ConvertFrom-Json
+$j = Get-Content "C:\ProgramData\NA-AIS\runtime\live_state.json" -Raw | ConvertFrom-Json
 $j.recent_assessments |
   Select-Object -Last 10 id, process, pid, state, proc_state, risk, tatarus, proc_load, mycelia, kind, executed, outcome |
   Format-Table -AutoSize
@@ -60,11 +62,11 @@ $j.recent_assessments |
 
 ### GUI starten *(ohne Admin)*
 ```powershell
-Start-Process "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_gui.exe"
+Start-Process "C:\Program Files\NA-AIS\bin\na_ais_gui.exe"
 ```
 Für den Hintergrundstart im System-Tray:
 ```powershell
-Start-Process "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_gui.exe" -ArgumentList "--minimized"
+Start-Process "C:\Program Files\NA-AIS\bin\na_ais_gui.exe" -ArgumentList "--minimized"
 ```
 
 ---
@@ -73,14 +75,14 @@ Start-Process "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_gui.exe" -Ar
 
 ### Letzte `S2` / `S3` / `S4`-Einträge roh anzeigen *(ohne Admin)*
 ```powershell
-Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\evidence_v2\vault_v2.jsonl" |
+Get-Content "C:\ProgramData\NA-AIS\runtime\evidence_v2\vault_v2.jsonl" |
   Where-Object { $_ -match 'pstate=S[234]_' } |
   Select-Object -Last 20
 ```
 
 ### Lesbar mit lokaler Uhrzeit formatieren *(ohne Admin)*
 ```powershell
-Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\evidence_v2\vault_v2.jsonl" |
+Get-Content "C:\ProgramData\NA-AIS\runtime\evidence_v2\vault_v2.jsonl" |
   Where-Object { $_ -match 'pstate=S[34]_' } |
   Select-Object -Last 50 |
   ForEach-Object {
@@ -92,23 +94,23 @@ Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\evidence_v2\vault_v2.
 
 ### Nur `Cross-process RWX impact correlated` oder `UnbackedCallTrace` filtern *(ohne Admin)*
 ```powershell
-Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\evidence_v2\vault_v2.jsonl" |
+Get-Content "C:\ProgramData\NA-AIS\runtime\evidence_v2\vault_v2.jsonl" |
   Where-Object { $_ -match 'Cross-process RWX impact correlated|UnbackedCallTrace' } |
   Select-Object -Last 30
 ```
 
-### Integrität der `vault_v2.jsonl` mit `sentinel_verify.exe` prüfen *(ohne Admin)*
+### Integrität der `vault_v2.jsonl` mit `na_ais_verify.exe` prüfen *(ohne Admin)*
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_verify.exe" "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\evidence_v2\vault_v2.jsonl"
+& "C:\Program Files\NA-AIS\bin\na_ais_verify.exe" "C:\ProgramData\NA-AIS\runtime\evidence_v2\vault_v2.jsonl"
 ```
 Prüft Sequenznummern-Lücken und die SHA-256-Hashkette. Mit optionalem Hex-Schlüssel als 2. Argument wird zusätzlich HMAC geprüft:
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_verify.exe" "<pfad\zu\vault.jsonl>" "<pfad\zu\vault.key>"
+& "C:\Program Files\NA-AIS\bin\na_ais_verify.exe" "<pfad\zu\vault.jsonl>" "<pfad\zu\vault.key>"
 ```
 
 ### Collector-Vault prüfen *(ohne Admin)*
 ```powershell
-Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\collector\collector_vault.jsonl" -Tail 10
+Get-Content "C:\ProgramData\NA-AIS\runtime\collector\collector_vault.jsonl" -Tail 10
 ```
 
 ---
@@ -120,36 +122,36 @@ Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\collector\collector_v
 
 ### Policy signieren *(Administrator erforderlich für `ProgramData`)*
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_service.exe" `
-  --sign-policy "C:\ProgramData\TATARUS AEGIS Sentinel\config\network_policy.json" `
-  --runtime-dir "C:\ProgramData\TATARUS AEGIS Sentinel\runtime"
+& "C:\Program Files\NA-AIS\bin\na_ais_service.exe" `
+  --sign-policy "C:\ProgramData\NA-AIS\config\network_policy.json" `
+  --runtime-dir "C:\ProgramData\NA-AIS\runtime"
 ```
 
 ### Policy-Signatur verifizieren *(Administrator erforderlich für `ProgramData`)*
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_service.exe" `
-  --verify-policy "C:\ProgramData\TATARUS AEGIS Sentinel\config\network_policy.json" `
-  --runtime-dir "C:\ProgramData\TATARUS AEGIS Sentinel\runtime"
+& "C:\Program Files\NA-AIS\bin\na_ais_service.exe" `
+  --verify-policy "C:\ProgramData\NA-AIS\config\network_policy.json" `
+  --runtime-dir "C:\ProgramData\NA-AIS\runtime"
 ```
 
 ---
 
-## 5. Recovery-Watchdog (`sentinel_watchdog.exe`)
+## 5. Recovery-Watchdog (`na_ais_watchdog.exe`)
 
-Überwacht `service_heartbeat.txt` und `quarantine\suspended_ledger.tsv`. Falls `sentinel_service.exe` hängt oder abgestürzt ist, hebt der Watchdog suspendierte Prozesse identitätsgebunden (`PID + creation_time_ft`) per `NtResumeProcess` auf.
+Überwacht `service_heartbeat.txt` und `quarantine\suspended_ledger.tsv`. Falls `na_ais_service.exe` hängt oder abgestürzt ist, hebt der Watchdog suspendierte Prozesse identitätsgebunden (`PID + creation_time_ft`) per `NtResumeProcess` auf.
 
 ### Einmalige Prüfung ausführen *(Administrator für Systemprozesse)*
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_watchdog.exe" `
-  --runtime-dir "C:\ProgramData\TATARUS AEGIS Sentinel\runtime" `
+& "C:\Program Files\NA-AIS\bin\na_ais_watchdog.exe" `
+  --runtime-dir "C:\ProgramData\NA-AIS\runtime" `
   --stale-ms 15000 `
   --once
 ```
 
 ### Sofortige Notfall-Wiederherstellung aller suspendierten Prozesse *(Administrator)*
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_watchdog.exe" `
-  --runtime-dir "C:\ProgramData\TATARUS AEGIS Sentinel\runtime" `
+& "C:\Program Files\NA-AIS\bin\na_ais_watchdog.exe" `
+  --runtime-dir "C:\ProgramData\NA-AIS\runtime" `
   --recover-now
 ```
 > [!CAUTION]
@@ -157,22 +159,22 @@ Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\collector\collector_v
 
 ### Watchdog-Log ansehen *(ohne Admin)*
 ```powershell
-Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\watchdog_recovery.log" -Tail 30 -ErrorAction SilentlyContinue
+Get-Content "C:\ProgramData\NA-AIS\runtime\watchdog_recovery.log" -Tail 30 -ErrorAction SilentlyContinue
 ```
 
 ### Dauerhafte Überwachung starten *(Administrator)*
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_watchdog.exe" `
-  --runtime-dir "C:\ProgramData\TATARUS AEGIS Sentinel\runtime" `
+& "C:\Program Files\NA-AIS\bin\na_ais_watchdog.exe" `
+  --runtime-dir "C:\ProgramData\NA-AIS\runtime" `
   --stale-ms 15000 `
   --poll-ms 2000
 ```
 
 ---
 
-## 6. CLI-Optionen von `sentinel_service.exe` & `sentinel_collector.exe`
+## 6. CLI-Optionen von `na_ais_service.exe` & `na_ais_collector.exe`
 
-### `sentinel_service.exe` (Auswahl wichtiger Parameter)
+### `na_ais_service.exe` (Auswahl wichtiger Parameter)
 | Parameter | Wirkung |
 |---|---|
 | `--mode Observe\|Alert\|Protect\|Containment\|Recovery` | Betriebsmodus (Standard & Empfehlung: **`Observe`**) |
@@ -192,9 +194,9 @@ Get-Content "C:\ProgramData\TATARUS AEGIS Sentinel\runtime\watchdog_recovery.log
 > [!CAUTION]
 > `--allow-unsigned-pilot` deaktiviert den Fail-Closed-Schutz für `Protect`/`Containment` und sollte **niemals** im Normalbetrieb genutzt werden.
 
-### `sentinel_collector.exe`
+### `na_ais_collector.exe`
 ```powershell
-& "C:\Program Files\TATARUS AEGIS Sentinel\bin\sentinel_collector.exe" --self-test
+& "C:\Program Files\NA-AIS\bin\na_ais_collector.exe" --self-test
 ```
 Weitere Optionen: `--runtime-dir <pfad>`, `--dir <pfad>`, `--key-dpapi <pfad>`, `--scm`.
 
@@ -214,7 +216,7 @@ Weitere Optionen: `--runtime-dir <pfad>`, `--dir <pfad>`, `--key-dpapi <pfad>`, 
 
 ### MSI installieren / upgraden (empfohlen, Standardmodus `Observe`)
 ```powershell
-Start-Process msiexec.exe -ArgumentList '/i', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi"', 'SENTINEL_MODE=Observe' -Wait
+Start-Process msiexec.exe -ArgumentList '/i', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.0-x64.msi"', 'NA_AIS_MODE=Observe' -Wait
 ```
 
 ### Über Skript installieren (optional inkl. Sysmon)
@@ -224,13 +226,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "H:\AI_Secure\TATARUS-AE
 
 ### MSI deinstallieren (Beweismittel unter `ProgramData` bleiben erhalten)
 ```powershell
-Start-Process msiexec.exe -ArgumentList '/x', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi"' -Wait
+Start-Process msiexec.exe -ArgumentList '/x', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.0-x64.msi"' -Wait
 ```
 > [!NOTE]
 > `installer\UNINSTALL_SENTINEL.ps1` verweist aktuell noch intern auf `1.4.0-x64.msi`. Für **v1.6.0** daher direkt den obigen `msiexec.exe /x`-Befehl verwenden.
 
 > [!CAUTION]
-> **Warnung zu `Remove-Item -Recurse -Force "C:\ProgramData\TATARUS AEGIS Sentinel"` / `-PurgeData`:** Löscht unwiderruflich alle forensischen Beweismittel (`vault_v2.jsonl`), Checkpoints, Schlüssel (`keys\*.dpapi`), `TACMR`- und `SDK`-Zustände. Vorher immer extern sichern!
+> **Warnung zu `Remove-Item -Recurse -Force "C:\ProgramData\NA-AIS"` / `-PurgeData`:** Löscht unwiderruflich alle forensischen Beweismittel (`vault_v2.jsonl`), Checkpoints, Schlüssel (`keys\*.dpapi`), `TACMR`- und `SDK`-Zustände. Vorher immer extern sichern!
 
 ---
 
@@ -238,13 +240,13 @@ Start-Process msiexec.exe -ArgumentList '/x', '"H:\AI_Secure\TATARUS-AEGIS-Senti
 
 ### Unit-Tests (`46 / 46`) *(ohne Admin)*
 ```powershell
-& "H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_tests.exe"
+& "H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_tests.exe"
 ```
 
 ### End-to-End & Robustness-Suiten *(ohne Admin)*
 ```powershell
-& "H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_vi_suite.exe"
-& "H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_real_e2e.exe"
+& "H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_vi_suite.exe"
+& "H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_real_e2e.exe"
 & "H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\tatarus_sdk_integration_test.exe"
 ```
 
@@ -275,11 +277,11 @@ Set-Location "H:\AI_Secure\TATARUS-AEGIS-Sentinel"
 if ($LASTEXITCODE -ne 0) { throw "CMake Configure fehlgeschlagen ($LASTEXITCODE)" }
 & "C:\Program Files\CMake\bin\cmake.exe" --build build --config Release --target ALL_BUILD
 if ($LASTEXITCODE -ne 0) { throw "Release-Build fehlgeschlagen ($LASTEXITCODE)" }
-& ".\build\Release\sentinel_tests.exe"
+& ".\build\Release\na_ais_tests.exe"
 if ($LASTEXITCODE -ne 0) { throw "Unit-Tests fehlgeschlagen ($LASTEXITCODE)" }
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\installer\BUILD_MSI.ps1"
 if ($LASTEXITCODE -ne 0) { throw "MSI-Build fehlgeschlagen ($LASTEXITCODE)" }
-Get-FileHash -Algorithm SHA256 ".\release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi"
+Get-FileHash -Algorithm SHA256 ".\release\NA-AIS-1.6.0-x64.msi"
 ```
 
 ---

@@ -1,189 +1,189 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="TATARUS AEGIS Sentinel"
+  <Package Name="NA-AIS (Neurobiologically Inspired Adaptive Artificial Immune System)"
            Manufacturer="KR Research Labs (Ralf Kruemmel)"
            Version="1.6.0.0"
-           UpgradeCode="7B2C5D91-4E3A-4C6F-9A1D-2B8E6F0C1400"
+           UpgradeCode="C4A9E210-7B3D-4F1E-9C8A-202612250001"
            Scope="perMachine"
            InstallerVersion="500"
            Compressed="yes">
 
-    <SummaryInformation Description="TATARUS AEGIS Sentinel 1.6.0 - Integrated Immunity (Adaptive Host Immune System)"
+    <SummaryInformation Description="NA-AIS 1.6.0 - Neurobiologically Inspired Adaptive Artificial Immune System for Windows"
                         Manufacturer="KR Research Labs" />
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of TATARUS AEGIS Sentinel is already installed." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of NA-AIS is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <Property Id="ARPHELPLINK" Value="https://kr-research-labs.local" />
-    <Property Id="SENTINEL_MODE" Value="Observe" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel" />
+    <Property Id="NA_AIS_MODE" Value="Observe" />
 
     <!-- Directory layout -->
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="TATARUS AEGIS Sentinel">
+      <Directory Id="INSTALLFOLDER" Name="NA-AIS">
         <Directory Id="BINFOLDER" Name="bin" />
       </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="CommonAppDataFolder">
-      <Directory Id="DATAFOLDER" Name="TATARUS AEGIS Sentinel">
+      <Directory Id="DATAFOLDER" Name="NA-AIS">
         <Directory Id="CONFIGFOLDER" Name="config" />
         <Directory Id="RUNTIMEFOLDER" Name="runtime" />
       </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="TATARUS AEGIS Sentinel" />
+      <Directory Id="ApplicationProgramsFolder" Name="NA-AIS" />
     </StandardDirectory>
 
-    <!-- Main binaries + native Windows SCM Service -->
-    <ComponentGroup Id="SentinelBinaries" Directory="BINFOLDER">
-      <Component Id="CmpSentinelService" Guid="8F41C2A0-11D4-4E8B-9F12-140000000001">
-        <File Id="FileSentinelService"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_service.exe"
+    <!-- Main binaries + native Windows SCM Services -->
+    <ComponentGroup Id="NaAisBinaries" Directory="BINFOLDER">
+      <Component Id="CmpNaAisService" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250101">
+        <File Id="FileNaAisService"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_service.exe"
               KeyPath="yes" />
-        <ServiceInstall Id="InstallTatarusAegisSentinel"
-                        Name="TatarusAegisSentinel"
-                        DisplayName="TATARUS AEGIS Sentinel 1.4.0"
-                        Description="Adaptive Host Immune System &amp; Independent Forensic Observer (ETW + Sysmon Fusion)"
+        <ServiceInstall Id="InstallNaAisService"
+                        Name="NaAisService"
+                        DisplayName="NA-AIS Security Service"
+                        Description="Neurobiologically Inspired Adaptive Artificial Immune System for Windows (ETW + Sysmon Fusion)"
                         Type="ownProcess"
                         Start="auto"
                         Account="LocalSystem"
                         ErrorControl="normal"
-                        Arguments="--scm --mode [SENTINEL_MODE] --interval-ms 250 --runtime-dir &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\runtime&quot; --net-policy &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\config\network_policy.json&quot;" />
-        <ServiceControl Id="ControlTatarusAegisSentinel"
-                        Name="TatarusAegisSentinel"
+                        Arguments="--scm --mode [NA_AIS_MODE] --interval-ms 250 --runtime-dir &quot;[CommonAppDataFolder]NA-AIS\runtime&quot; --net-policy &quot;[CommonAppDataFolder]NA-AIS\config\network_policy.json&quot;" />
+        <ServiceControl Id="ControlNaAisService"
+                        Name="NaAisService"
                         Start="install"
                         Stop="both"
                         Remove="uninstall"
                         Wait="yes" />
       </Component>
 
-      <Component Id="CmpSentinelGui" Guid="8F41C2A0-11D4-4E8B-9F12-140000000002">
-        <File Id="FileSentinelGui"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_gui.exe"
+      <Component Id="CmpNaAisGui" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250102">
+        <File Id="FileNaAisGui"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_gui.exe"
               KeyPath="yes" />
         <RegistryValue Root="HKLM"
                        Key="Software\Microsoft\Windows\CurrentVersion\Run"
-                       Name="TatarusAegisSentinelTray"
+                       Name="NaAisTray"
                        Type="string"
-                       Value="&quot;[BINFOLDER]sentinel_gui.exe&quot; --minimized" />
+                       Value="&quot;[BINFOLDER]na_ais_gui.exe&quot; --minimized" />
       </Component>
 
-      <Component Id="CmpSentinelCollector" Guid="8F41C2A0-11D4-4E8B-9F12-140000000003">
-        <File Id="FileSentinelCollector"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_collector.exe"
+      <Component Id="CmpNaAisCollector" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250103">
+        <File Id="FileNaAisCollector"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_collector.exe"
               KeyPath="yes" />
-        <ServiceInstall Id="InstallTatarusAegisCollector"
-                        Name="TatarusAegisCollector"
-                        DisplayName="TATARUS AEGIS Sentinel Evidence Collector"
-                        Description="Independent authenticated forensic evidence collector for TATARUS AEGIS Sentinel"
+        <ServiceInstall Id="InstallNaAisCollector"
+                        Name="NaAisCollector"
+                        DisplayName="NA-AIS Evidence Collector"
+                        Description="Independent authenticated forensic evidence collector for NA-AIS"
                         Type="ownProcess"
                         Start="auto"
                         Account="LocalSystem"
                         ErrorControl="normal"
-                        Arguments="--scm --runtime-dir &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\runtime&quot;" />
-        <ServiceControl Id="ControlTatarusAegisCollector"
-                        Name="TatarusAegisCollector"
+                        Arguments="--scm --runtime-dir &quot;[CommonAppDataFolder]NA-AIS\runtime&quot;" />
+        <ServiceControl Id="ControlNaAisCollector"
+                        Name="NaAisCollector"
                         Start="install"
                         Stop="both"
                         Remove="uninstall"
                         Wait="yes" />
       </Component>
 
-      <Component Id="CmpSentinelVerify" Guid="8F41C2A0-11D4-4E8B-9F12-140000000004">
-        <File Id="FileSentinelVerify"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_verify.exe"
+      <Component Id="CmpNaAisVerify" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250104">
+        <File Id="FileNaAisVerify"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_verify.exe"
               KeyPath="yes" />
       </Component>
 
-      <Component Id="CmpSentinelWatchdog" Guid="8F41C2A0-11D4-4E8B-9F12-140000000014">
-        <File Id="FileSentinelWatchdog"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_watchdog.exe"
+      <Component Id="CmpNaAisWatchdog" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250114">
+        <File Id="FileNaAisWatchdog"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_watchdog.exe"
               KeyPath="yes" />
-        <ServiceInstall Id="InstallTatarusAegisWatchdog"
-                        Name="TatarusAegisWatchdog"
-                        DisplayName="TATARUS AEGIS Sentinel Recovery Watchdog"
-                        Description="Independent out-of-process HMAC-authenticated recovery watchdog for TATARUS AEGIS Sentinel"
+        <ServiceInstall Id="InstallNaAisWatchdog"
+                        Name="NaAisWatchdog"
+                        DisplayName="NA-AIS Recovery Watchdog"
+                        Description="Independent out-of-process HMAC-authenticated recovery watchdog for NA-AIS"
                         Type="ownProcess"
                         Start="auto"
                         Account="LocalSystem"
                         ErrorControl="normal"
-                        Arguments="--scm --require-hmac --runtime-dir &quot;[CommonAppDataFolder]TATARUS AEGIS Sentinel\runtime&quot; --stale-ms 15000 --poll-ms 2000" />
-        <ServiceControl Id="ControlTatarusAegisWatchdog"
-                        Name="TatarusAegisWatchdog"
+                        Arguments="--scm --require-hmac --runtime-dir &quot;[CommonAppDataFolder]NA-AIS\runtime&quot; --stale-ms 15000 --poll-ms 2000" />
+        <ServiceControl Id="ControlNaAisWatchdog"
+                        Name="NaAisWatchdog"
                         Start="install"
                         Stop="both"
                         Remove="uninstall"
                         Wait="yes" />
       </Component>
 
-      <Component Id="CmpSentinelTests" Guid="8F41C2A0-11D4-4E8B-9F12-140000000005">
-        <File Id="FileSentinelTests"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_tests.exe"
+      <Component Id="CmpNaAisTests" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250105">
+        <File Id="FileNaAisTests"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_tests.exe"
               KeyPath="yes" />
       </Component>
 
-      <Component Id="CmpSentinelViSuite" Guid="8F41C2A0-11D4-4E8B-9F12-140000000006">
-        <File Id="FileSentinelViSuite"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_vi_suite.exe"
+      <Component Id="CmpNaAisViSuite" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250106">
+        <File Id="FileNaAisViSuite"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_vi_suite.exe"
               KeyPath="yes" />
       </Component>
 
-      <Component Id="CmpSentinelRealE2E" Guid="8F41C2A0-11D4-4E8B-9F12-140000000007">
-        <File Id="FileSentinelRealE2E"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_real_e2e.exe"
+      <Component Id="CmpNaAisRealE2E" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250107">
+        <File Id="FileNaAisRealE2E"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_real_e2e.exe"
               KeyPath="yes" />
       </Component>
 
-      <Component Id="CmpSentinelBenchmark" Guid="8F41C2A0-11D4-4E8B-9F12-140000000008">
-        <File Id="FileSentinelBenchmark"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_benchmark.exe"
+      <Component Id="CmpNaAisBenchmark" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250108">
+        <File Id="FileNaAisBenchmark"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_benchmark.exe"
               KeyPath="yes" />
       </Component>
 
-      <Component Id="CmpSentinelTestlab" Guid="8F41C2A0-11D4-4E8B-9F12-140000000009">
-        <File Id="FileSentinelTestlab"
-              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\sentinel_testlab.exe"
+      <Component Id="CmpNaAisTestlab" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250109">
+        <File Id="FileNaAisTestlab"
+              Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\build\Release\na_ais_testlab.exe"
               KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
     <!-- Configuration & Runtime folders in ProgramData -->
-    <ComponentGroup Id="SentinelConfigData">
-      <Component Id="CmpNetworkPolicy" Directory="CONFIGFOLDER" Guid="8F41C2A0-11D4-4E8B-9F12-140000000010" NeverOverwrite="yes" Permanent="yes">
+    <ComponentGroup Id="NaAisConfigData">
+      <Component Id="CmpNetworkPolicy" Directory="CONFIGFOLDER" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250110" NeverOverwrite="yes" Permanent="yes">
         <File Id="FileNetworkPolicy"
               Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\config\network_policy.json"
               KeyPath="yes" />
       </Component>
-      <Component Id="CmpSysmonConfig" Directory="CONFIGFOLDER" Guid="8F41C2A0-11D4-4E8B-9F12-140000000011">
+      <Component Id="CmpSysmonConfig" Directory="CONFIGFOLDER" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250111">
         <File Id="FileSysmonConfig"
               Source="H:\AI_Secure\TATARUS-AEGIS-Sentinel\installer\sysmon_sentinel_config.xml"
               KeyPath="yes" />
       </Component>
-      <Component Id="CmpRuntimeDir" Directory="RUNTIMEFOLDER" Guid="8F41C2A0-11D4-4E8B-9F12-140000000012" Permanent="yes">
+      <Component Id="CmpRuntimeDir" Directory="RUNTIMEFOLDER" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250112" Permanent="yes">
         <CreateFolder />
       </Component>
     </ComponentGroup>
 
     <!-- Start Menu shortcut -->
-    <Component Id="CmpStartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="8F41C2A0-11D4-4E8B-9F12-140000000013">
-      <Shortcut Id="ShortcutSentinelGui"
-                Name="TATARUS AEGIS Sentinel"
-                Description="Open TATARUS AEGIS Sentinel 1.4.0 Live Dashboard"
-                Target="[BINFOLDER]sentinel_gui.exe"
+    <Component Id="CmpStartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="C4A9E210-7B3D-4F1E-9C8A-202612250113">
+      <Shortcut Id="ShortcutNaAisGui"
+                Name="NA-AIS"
+                Description="Open NA-AIS Live Dashboard"
+                Target="[BINFOLDER]na_ais_gui.exe"
                 WorkingDirectory="BINFOLDER" />
       <RemoveFolder Id="RemoveAppProgramsFolder" On="uninstall" />
       <RegistryValue Root="HKLM"
-                     Key="Software\KR Research Labs\TATARUS AEGIS Sentinel"
+                     Key="Software\KR Research Labs\NA-AIS"
                      Name="installed"
                      Type="integer"
                      Value="1"
                      KeyPath="yes" />
     </Component>
 
-    <Feature Id="ProductFeature" Title="TATARUS AEGIS Sentinel 1.4.0" Level="1">
-      <ComponentGroupRef Id="SentinelBinaries" />
-      <ComponentGroupRef Id="SentinelConfigData" />
+    <Feature Id="ProductFeature" Title="NA-AIS 1.6.0" Level="1">
+      <ComponentGroupRef Id="NaAisBinaries" />
+      <ComponentGroupRef Id="NaAisConfigData" />
       <ComponentRef Id="CmpStartMenuShortcut" />
     </Feature>
 

@@ -7,8 +7,9 @@
 
 namespace sentinel::service {
 
-constexpr const wchar_t* kScmServiceName = L"TatarusAegisSentinel";
-constexpr const wchar_t* kScmDisplayName = L"TATARUS AEGIS Sentinel Security Service";
+constexpr const wchar_t* kScmServiceName = L"NaAisService";
+constexpr const wchar_t* kScmDisplayName =
+    L"NA-AIS - Neurobiologically Inspired Adaptive Artificial Immune System for Windows";
 
 // Registers the service with Windows Service Control Manager (manual start, opt-in, requires Admin).
 [[nodiscard]] bool install_scm_service(const std::filesystem::path& exe_path,

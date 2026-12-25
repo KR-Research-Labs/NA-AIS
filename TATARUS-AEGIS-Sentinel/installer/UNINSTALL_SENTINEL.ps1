@@ -6,13 +6,13 @@ $ErrorActionPreference = 'Stop'
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    throw "Bitte in einer als Administrator gestarteten PowerShell (pwsh) ausfuehren."
+    throw "Bitte in einer als Administrator gestarteten PowerShell ausfuehren."
 }
 
-$msiPath = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\TATARUS-AEGIS-Sentinel-1.4.0-x64.msi'
+$msiPath = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.0-x64.msi'
 $logPath = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\msi_uninstall.log'
 
-Write-Host "[1/2] Deinstalliere TATARUS AEGIS Sentinel 1.4.0..."
+Write-Host "[1/2] Deinstalliere NA-AIS 1.6.0..."
 $proc = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msiPath`"", '/qn', '/L*v', "`"$logPath`"") -Wait -PassThru
 Write-Host "msiexec exit=$($proc.ExitCode)"
 
@@ -25,8 +25,8 @@ foreach ($line in $rules) {
 }
 
 if ($PurgeData) {
-    Remove-Item -Recurse -Force 'C:\ProgramData\TATARUS AEGIS Sentinel' -ErrorAction SilentlyContinue
-    Write-Host "[OK] Laufzeitdaten unter ProgramData entfernt."
+    Remove-Item -Recurse -Force 'C:\ProgramData\NA-AIS' -ErrorAction SilentlyContinue
+    Write-Host "[OK] Laufzeitdaten unter C:\ProgramData\NA-AIS entfernt."
 } else {
-    Write-Host "[OK] Forensische Beweismittel unter C:\ProgramData\TATARUS AEGIS Sentinel bleiben erhalten."
+    Write-Host "[OK] Forensische Beweismittel unter C:\ProgramData\NA-AIS bleiben erhalten."
 }

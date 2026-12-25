@@ -24,7 +24,7 @@
 
 namespace {
 
-constexpr const wchar_t* kWatchdogServiceName = L"TatarusAegisWatchdog";
+constexpr const wchar_t* kWatchdogServiceName = L"NaAisWatchdog";
 std::atomic<bool> g_running{true};
 SERVICE_STATUS_HANDLE g_svc_handle = nullptr;
 SERVICE_STATUS g_svc_status{};

@@ -10,7 +10,9 @@ constexpr std::uint32_t kSentinelVersionPatch = 0;
 constexpr const char* kSentinelVersionNumeric = "1.6.0";
 constexpr const char* kSentinelVersionCodename = "Integrated Immunity";
 constexpr const char* kSentinelVersionString = "1.6.0 - Integrated Immunity";
-constexpr const char* kSentinelProductName = "TATARUS AEGIS SENTINEL";
+constexpr const char* kSentinelProductName = "NA-AIS";
+constexpr const char* kSentinelFullName =
+    "Neurobiologically Inspired Adaptive Artificial Immune System for Windows";
 constexpr const char* kSentinelOrg = "KR Research Labs";
 constexpr const char* kSentinelAuthor = "Ralf Kruemmel";
 

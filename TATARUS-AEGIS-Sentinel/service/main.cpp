@@ -277,7 +277,7 @@ bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
     const std::string envelope = body + "|" + sentinel::crypto::to_hex(mac) + "\n";
 
     HANDLE pipe = CreateFileW(
-        L"\\\\.\\pipe\\TatarusAegisCollector",
+        L"\\\\.\\pipe\\NaAisCollector",
         GENERIC_WRITE,
         0,
         nullptr,
@@ -363,7 +363,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "[SCM] Install failed: " << serr << std::endl;
             return 7;
         }
-        std::cout << "[SCM] Installed service TatarusAegisSentinel (manual start)." << std::endl;
+        std::cout << "[SCM] Installed service NaAisService (manual start)." << std::endl;
         return 0;
     }
     if (do_uninstall_svc) {
@@ -372,7 +372,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "[SCM] Uninstall failed: " << serr << std::endl;
             return 8;
         }
-        std::cout << "[SCM] Uninstalled service TatarusAegisSentinel." << std::endl;
+        std::cout << "[SCM] Uninstalled service NaAisService." << std::endl;
         return 0;
     }
 
@@ -729,7 +729,7 @@ int main(int argc, char* argv[]) {
             }
 
             if (!collector_online) {
-                collector_online = (WaitNamedPipeW(L"\\\\.\\pipe\\TatarusAegisCollector", 0) != FALSE);
+                collector_online = (WaitNamedPipeW(L"\\\\.\\pipe\\NaAisCollector", 0) != FALSE);
             }
 
             if (tick == 1 || (tick % 40 == 0)) {

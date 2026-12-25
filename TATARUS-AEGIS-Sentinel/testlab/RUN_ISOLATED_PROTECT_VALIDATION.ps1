@@ -5,9 +5,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$svcExe = Join-Path $BinDir "sentinel_service.exe"
-$wdExe = Join-Path $BinDir "sentinel_watchdog.exe"
-$e2eExe = Join-Path $BinDir "sentinel_real_e2e.exe"
+$svcExe = Join-Path $BinDir "na_ais_service.exe"
+$wdExe = Join-Path $BinDir "na_ais_watchdog.exe"
+$e2eExe = Join-Path $BinDir "na_ais_real_e2e.exe"
 $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) "tatarus_isolated_protect_$stamp"
 $cfgDir = Join-Path $workDir "config"
@@ -59,17 +59,17 @@ try {
     }
 
     # 3. Isolated real_world_e2e test
-    Write-Host "[3/4] Running sentinel_real_e2e.exe..."
+    Write-Host "[3/4] Running na_ais_real_e2e.exe..."
     $e2eOut = & $e2eExe 2>&1 | Out-String
     if ($LASTEXITCODE -eq 0) {
         $results.real_e2e_passed = $true
-        Write-Host "  PASS: sentinel_real_e2e.exe exit=0"
+        Write-Host "  PASS: na_ais_real_e2e.exe exit=0"
     } else {
-        Write-Host "  FAIL: sentinel_real_e2e.exe exit=$LASTEXITCODE"
+        Write-Host "  FAIL: na_ais_real_e2e.exe exit=$LASTEXITCODE"
     }
 
     # 4. Out-of-process watchdog self-check with missing heartbeat + synthetic ledger entry
-    Write-Host "[4/4] Verifying sentinel_watchdog.exe --once on synthetic disposable process..."
+    Write-Host "[4/4] Verifying na_ais_watchdog.exe --once on synthetic disposable process..."
     $child = Start-Process -FilePath "cmd.exe" -ArgumentList "/c ping -n 20 127.0.0.1 >nul" -PassThru -WindowStyle Hidden
     try {
         $ctFt = $child.StartTime.ToFileTimeUtc()

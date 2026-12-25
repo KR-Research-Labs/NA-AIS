@@ -25,7 +25,7 @@
 
 namespace {
 
-constexpr const wchar_t* kCollectorServiceName = L"TatarusAegisCollector";
+constexpr const wchar_t* kCollectorServiceName = L"NaAisCollector";
 std::atomic<bool> g_running{true};
 SERVICE_STATUS_HANDLE g_svc_handle = nullptr;
 SERVICE_STATUS g_svc_status{};
@@ -160,12 +160,12 @@ int run_collector_loop() {
     const auto rej_path = g_out_dir / "collector_rejected.log";
 
     std::cout << "[EvidenceCollector " << sentinel::kSentinelVersionNumeric
-              << "] Authenticated pipe \\\\.\\pipe\\TatarusAegisCollector"
+              << "] Authenticated pipe \\\\.\\pipe\\NaAisCollector"
               << " | LastSeq=" << last_seq << " | Key=DPAPI" << std::endl;
 
     while (g_running.load()) {
         HANDLE pipe = CreateNamedPipeW(
-            L"\\\\.\\pipe\\TatarusAegisCollector",
+            L"\\\\.\\pipe\\NaAisCollector",
             PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
             4,

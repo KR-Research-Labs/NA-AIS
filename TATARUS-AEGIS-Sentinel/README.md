@@ -1,8 +1,8 @@
-# TATARUS AEGIS Sentinel
+# NA-AIS — Neurobiologically Inspired Adaptive Artificial Immune System for Windows
 
 <p align="center">
-  <strong>Adaptive Host Immune System &amp; Independent Forensic Observer for Windows 11 x64</strong><br />
-  <em>Version 1.6.0 — Integrated Immunity</em>
+  <strong>Neurobiologically Inspired Adaptive Artificial Immune System for Windows 11 x64</strong><br />
+  <em>Version 1.6.0 — Integrated Immunity (formerly TATARUS AEGIS Sentinel)</em>
 </p>
 
 <p align="center">
@@ -104,7 +104,7 @@ All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu
   - `sentinel_vi_suite.exe`: **12 / 12 PASS** (100 restarts, 10,001 events, key rotation, 4×250 parallel vault writes)
   - `sentinel_real_e2e.exe` & `sentinel_collector.exe --self-test`: **PASS**
   - **Isolated `Protect` validation (`testlab/RUN_ISOLATED_PROTECT_VALIDATION.ps1`):** **4 / 4 PASS** (fail-closed unsigned policy downgrade to `Observe`, signed policy `VALID_AUTHENTICATED` in `Protect`, `sentinel_real_e2e.exe`, `sentinel_watchdog.exe --once` recovery)
-  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.32 MB`, SHA-256 `60e04f2cab34bb29f55589ede68c6fe809ceed45a358b3d4e2a649f4fbedc600`, incl. `TatarusAegisCollector` & `TatarusAegisWatchdog` SCM services)
+  - **MSI (`Observe` default):** `release/NA-AIS-1.6.0-x64.msi` (`1.32 MB`, SHA-256 `683976f9a1d12f6b165521489c0eab788cbfe1e30c3c231e1e6556f74a5e8ae3`, incl. `NaAisService`, `NaAisCollector` & `NaAisWatchdog` SCM services)
   - **Operational hardening status:** Crash-safe write-ahead HMAC-authenticated `suspended_ledger.tsv`, HMAC-authenticated `service_heartbeat.txt`, automatic `TatarusAegisWatchdog` SCM service (`--require-hmac`), identity-bound RWX external-access correlation (`target_ct` + `source_pid`/`source_proc`, `CAUSAL-ID-01`), and mandatory fail-closed HMAC policy in `Protect`/`Containment` mode are implemented and verified. Only the real **168-hour continuous soak run** remains to be completed.
 
 ---
@@ -116,10 +116,10 @@ All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu
 # Run in Administrator PowerShell:
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\installer\INSTALL_SENTINEL.ps1 -Mode Protect -InstallSysmon
 ```
-Or double-click `release\TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` for the interactive WiX wizard (defaults to safe `Observe` mode; always verify clean logs before switching to `Protect`).
-- Installs binaries to `C:\Program Files\TATARUS AEGIS Sentinel\bin\`
-- Stores config & evidence in `C:\ProgramData\TATARUS AEGIS Sentinel\` (restricted ACL via language-independent SIDs: `SYSTEM` & `Administrators` full access, `Users` read-only)
-- Registers and starts the automatic Windows SCM service `TatarusAegisSentinel`
+Or double-click `release\NA-AIS-1.6.0-x64.msi` for the interactive WiX wizard (defaults to safe `Observe` mode; always verify clean logs before switching to `Protect`).
+- Installs binaries to `C:\Program Files\NA-AIS\bin\`
+- Stores config & evidence in `C:\ProgramData\NA-AIS\` (restricted ACL via language-independent SIDs: `SYSTEM` & `Administrators` full access, `Users` read-only)
+- Registers and starts the automatic Windows SCM services `NaAisService`, `NaAisCollector`, and `NaAisWatchdog`
 - Adds Start Menu shortcut and System Tray autostart (`--minimized`)
 
 To uninstall cleanly (preserving forensic evidence by default; pass `-PurgeData` to remove):

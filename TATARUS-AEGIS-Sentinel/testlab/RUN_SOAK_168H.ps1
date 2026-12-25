@@ -2,7 +2,7 @@ param(
     [double]$Hours = 168,
     [int]$DurationSeconds = 0,
     [int]$IntervalSeconds = 60,
-    [string]$RuntimeDir = "C:\ProgramData\TATARUS AEGIS Sentinel\runtime",
+    [string]$RuntimeDir = "C:\ProgramData\NA-AIS\runtime",
     [string]$OutputDir = "H:\AI_Secure\TATARUS-AEGIS-Sentinel\VALIDATION\soak_runs"
 )
 
@@ -26,7 +26,7 @@ $samples = @()
 
 while ($true) {
     $now = Get-Date
-    $svc = Get-Service -Name TatarusAegisSentinel -ErrorAction SilentlyContinue
+    $svc = Get-Service -Name NaAisService -ErrorAction SilentlyContinue
     $sample = [ordered]@{
         ts = $now.ToString("o")
         elapsed_s = [Math]::Round(($now - $startTime).TotalSeconds, 1)
@@ -83,7 +83,7 @@ $elapsedTotal = if ($last) { $last.elapsed_s } else { 0 }
 $label = if ($isFull168) { "FULL_168H_COMPLETED" } else { "SHORT_BASELINE_ONLY (168h NOT_RUN)" }
 
 $md = @"
-# TATARUS AEGIS Sentinel Soak-Test Report
+# NA-AIS Soak-Test Report
 
 - **Status:** ``$label``
 - **Start:** ``$($startTime.ToString('o'))``

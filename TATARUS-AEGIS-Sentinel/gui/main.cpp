@@ -101,7 +101,7 @@ void show_tray_alert(const std::wstring& title, const std::wstring& body, DWORD 
 
 void update_tray_tooltip() {
     if (!g_hwnd) return;
-    std::wstring tip = L"TATARUS AEGIS Sentinel 1.6.0 | " +
+    std::wstring tip = L"NA-AIS v1.6.0 | " +
                        (g_view.loaded ? std::wstring(g_view.mode.begin(), g_view.mode.end()) + L" | " +
                                         std::wstring(g_view.immune_state.begin(), g_view.immune_state.end())
                                       : L"Dienst wird gesucht...");
@@ -118,7 +118,7 @@ void add_tray_icon(HWND hwnd) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = kTrayMsg;
     g_nid.hIcon = LoadIconW(nullptr, IDI_SHIELD);
-    wcscpy_s(g_nid.szTip, L"TATARUS AEGIS Sentinel 1.6.0 — Integrated Immunity");
+    wcscpy_s(g_nid.szTip, L"NA-AIS v1.6.0 — Neurobiologically Inspired Adaptive Artificial Immune System");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -171,10 +171,10 @@ std::filesystem::path resolve_live_state_path() {
         // 1) Portable release layout: <root>\bin\sentinel_gui.exe -> <root>\runtime\live_state.json
         const auto p1 = exe_dir.parent_path() / "runtime" / "live_state.json";
         if (std::filesystem::exists(p1)) return p1;
-        // 2) MSI-installed Windows service layout: %ProgramData%\TATARUS AEGIS Sentinel\runtime\live_state.json
+        // 2) MSI-installed Windows service layout: %ProgramData%\NA-AIS\runtime\live_state.json
         wchar_t pd_buf[MAX_PATH]{};
         if (GetEnvironmentVariableW(L"ProgramData", pd_buf, static_cast<DWORD>(std::size(pd_buf))) > 0) {
-            const auto p_msi = std::filesystem::path(pd_buf) / L"TATARUS AEGIS Sentinel" / L"runtime" / L"live_state.json";
+            const auto p_msi = std::filesystem::path(pd_buf) / L"NA-AIS" / L"runtime" / L"live_state.json";
             if (std::filesystem::exists(p_msi)) return p_msi;
         }
         // 3) Same-directory runtime layout: <dir>\sentinel_gui.exe -> <dir>\runtime\live_state.json
@@ -336,7 +336,7 @@ void load_live_state() {
         if (!g_integrity_alerted) {
             g_integrity_alerted = true;
             show_tray_alert(
-                L"TATARUS AEGIS — Integritätswarnung",
+                L"NA-AIS — Integritätswarnung",
                 L"Evidence Vault Status: " + widen(g_view.integrity_status),
                 NIIF_ERROR);
         }
@@ -370,12 +370,12 @@ void load_live_state() {
         const std::string proc_label = a.process + (!a.pid.empty() && a.pid != "0" ? (" (PID " + a.pid + ")") : "");
         if (is_confirmed) {
             show_tray_alert(
-                g_german ? L"TATARUS AEGIS — Bedrohung / Regelverstoß" : L"TATARUS AEGIS — Threat / Rule Violation",
+                g_german ? L"NA-AIS — Bedrohung / Regelverstoß" : L"NA-AIS — Threat / Rule Violation",
                 widen(proc_label + " | " + a.authorized + " | risk=" + a.risk),
                 NIIF_ERROR);
         } else {
             show_tray_alert(
-                g_german ? L"TATARUS AEGIS — Erhöhtes Risiko" : L"TATARUS AEGIS — Elevated Risk",
+                g_german ? L"NA-AIS — Erhöhtes Risiko" : L"NA-AIS — Elevated Risk",
                 widen(proc_label + " | " + a.state + " | risk=" + a.risk),
                 NIIF_WARNING);
         }
@@ -424,15 +424,15 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, f_head);
     SetTextColor(hdc, RGB(230, 237, 243));
-    const wchar_t* hdr = L"TATARUS AEGIS SENTINEL  v1.6.0 — Integrated Immunity  (KR Research Labs)";
+    const wchar_t* hdr = L"NA-AIS  v1.6.0 — Neurobiologically Inspired Adaptive Artificial Immune System";
     TextOutW(hdc, 20, 14, hdr, lstrlenW(hdr));
 
     SelectObject(hdc, f_body);
     SetTextColor(hdc, g_view.loaded ? RGB(63, 185, 80) : RGB(248, 81, 73));
     const std::wstring sub = g_view.loaded
         ? (g_german ? L"LIVE-TELEMETRIE AKTIV  |  " : L"LIVE TELEMETRY ACTIVE  |  ") + widen(g_view.operating_scope)
-        : (g_german ? L"Dienst nicht aktiv — starte START.cmd oder sentinel_service.exe"
-                    : L"Service not active — launch START.cmd or sentinel_service.exe");
+        : (g_german ? L"Dienst nicht aktiv — starte START.cmd oder na_ais_service.exe"
+                    : L"Service not active — launch START.cmd or na_ais_service.exe");
     TextOutW(hdc, 20, 44, sub.c_str(), static_cast<int>(sub.size()));
 
     // Card 1: System Overview
@@ -455,7 +455,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     }
 
     // Card 2: TATARUS Neural Telemetry
-    draw_card(hdc, 380, 78, 350, 210, g_german ? L"TATARUS Immun-Kern & NERVUS" : L"TATARUS Immune Core & NERVUS", f_title);
+    draw_card(hdc, 380, 78, 350, 210, g_german ? L"NA-AIS Immun-Kern & NERVUS" : L"NA-AIS Immune Core & NERVUS", f_title);
     SelectObject(hdc, f_body);
     std::vector<std::wstring> tat = {
         L"ThreatLoad:     " + widen(g_view.threat_load),
@@ -611,14 +611,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     WNDCLASSW wc{};
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = hInst;
-    wc.lpszClassName = L"TatarusAegisSentinelGui";
+    wc.lpszClassName = L"NaAisGui";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(nullptr, IDI_SHIELD);
     RegisterClassW(&wc);
 
     g_hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"TATARUS AEGIS SENTINEL v1.6.0 — Integrated Immunity — KR Research Labs",
+        L"NA-AIS v1.6.0 — Neurobiologically Inspired Adaptive Artificial Immune System for Windows",
         WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, 1036, 705,
         nullptr, nullptr, hInst, nullptr);

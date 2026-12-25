@@ -1,9 +1,10 @@
-# TATARUS AEGIS Sentinel 1.6.0 – Integrated Immunity (Abnahmebericht)
+# NA-AIS 1.6.0 – Neurobiologically Inspired Adaptive Artificial Immune System for Windows (Abnahmebericht)
 
-**Datum:** 2026-12-25 (Aktualisiert nach allowlist-freier Kausalanalyse & Safety-Fix)  
+**Datum:** 2026-12-25 (Vollständiges technisches Rebrand auf **NA-AIS**)  
 **Entwickler:** Ralf Krümmel · KR Research Labs  
 **Zielplattform:** Windows 11 x64 (`C++23`, MSVC `/W4 /WX`, 0 Warnungen)  
-**Aktuelle MSI (`Observe` Default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1,32 MB`, SHA-256 `60e04f2cab34bb29f55589ede68c6fe809ceed45a358b3d4e2a649f4fbedc600`)  
+**Aktuelle MSI (`Observe` Default):** `release/NA-AIS-1.6.0-x64.msi` (`1,32 MB`, SHA-256 `683976f9a1d12f6b165521489c0eab788cbfe1e30c3c231e1e6556f74a5e8ae3`)  
+**Dienste:** `NaAisService`, `NaAisCollector`, `NaAisWatchdog`  
 **GitHub-Release:** `https://github.com/kruemmel-python/TATARUS-AEGIS-Sentinel/releases/tag/v1.6.0`
 
 ---
