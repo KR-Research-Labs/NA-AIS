@@ -1,11 +1,11 @@
-# NA-AIS (v1.6.0) — PowerShell 5.1 Befehlsreferenz
+# NA-AIS (v1.9.0) — PowerShell 5.1 Befehlsreferenz
 
 **NA-AIS** = *Neurobiologically Inspired Adaptive Artificial Immune System for Windows* (ehemals *TATARUS AEGIS Sentinel*).
 
 Alle Befehle in dieser Datei sind für **Windows PowerShell 5.1** (`powershell.exe`) geprüft und enthalten **keine** PowerShell-7-spezifische Syntax (`&&`, `||`, `??`, `?:`).
 
 > [!IMPORTANT]
-> **Update-Regel (`AGENTS.md`):** Für Updates keine einzelnen `.exe`-Dateien manuell per `Copy-Item` überschreiben, sondern immer eine **vollständig neu gebaute MSI** (`release\NA-AIS-1.6.0-x64.msi`) installieren.
+> **Update-Regel (`AGENTS.md`):** Für Updates keine einzelnen `.exe`-Dateien manuell per `Copy-Item` überschreiben, sondern immer eine **vollständig neu gebaute MSI** (`release\NA-AIS-1.9.0-x64.msi`) installieren.
 
 ---
 
@@ -225,7 +225,7 @@ Weitere Optionen: `--runtime-dir <pfad>`, `--dir <pfad>`, `--key-dpapi <pfad>`, 
 
 ### MSI installieren / upgraden (empfohlen, Standardmodus `Observe`)
 ```powershell
-Start-Process msiexec.exe -ArgumentList '/i', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.0-x64.msi"', 'NA_AIS_MODE=Observe' -Wait
+Start-Process msiexec.exe -ArgumentList '/i', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.9.0-x64.msi"', 'NA_AIS_MODE=Observe' -Wait
 ```
 
 ### Über Skript installieren (optional inkl. Sysmon)
@@ -235,10 +235,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "H:\AI_Secure\TATARUS-AE
 
 ### MSI deinstallieren (Beweismittel unter `ProgramData` bleiben erhalten)
 ```powershell
-Start-Process msiexec.exe -ArgumentList '/x', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.0-x64.msi"' -Wait
+Start-Process msiexec.exe -ArgumentList '/x', '"H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.9.0-x64.msi"' -Wait
 ```
 > [!NOTE]
-> `installer\UNINSTALL_SENTINEL.ps1` verweist aktuell noch intern auf `1.4.0-x64.msi`. Für **v1.6.0** daher direkt den obigen `msiexec.exe /x`-Befehl verwenden.
+> `installer\UNINSTALL_SENTINEL.ps1` löst den installierten MSI-ProductCode ab **`v1.9.0`** dynamisch aus der Registry auf.
 
 > [!CAUTION]
 > **Warnung zu `Remove-Item -Recurse -Force "C:\ProgramData\NA-AIS"` / `-PurgeData`:** Löscht unwiderruflich alle forensischen Beweismittel (`vault_v2.jsonl`), Checkpoints, Schlüssel (`keys\*.dpapi`), `TACMR`- und `SDK`-Zustände. Vorher immer extern sichern!

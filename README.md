@@ -2,16 +2,16 @@
 
 <p align="center">
   <strong>Neurobiologically Inspired Adaptive Artificial Immune System for Windows 11 x64</strong><br />
-  <em>Version 1.6.0 — Integrated Immunity (formerly TATARUS AEGIS Sentinel)</em>
+  <em>Version 1.9.0 — Enterprise Foundations (formerly TATARUS AEGIS Sentinel)</em>
 </p>
 
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2011%20x64-0078D6?style=flat-square&logo=windows" />
   <img alt="Standard" src="https://img.shields.io/badge/C%2B%2B-23%20(%2FW4%20%2FWX)-00599C?style=flat-square&logo=cplusplus" />
-  <img alt="Version" src="https://img.shields.io/badge/version-1.6.0--Integrated%20Immunity-2ea44f?style=flat-square" />
-  <img alt="RAM" src="https://img.shields.io/badge/live%20RAM-~18.3%20MB-informational?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.0--Enterprise%20Foundations-2ea44f?style=flat-square" />
+  <img alt="RAM" src="https://img.shields.io/badge/total%20RAM-~51--58%20MB%20(4%20procs)-informational?style=flat-square" />
   <img alt="Cloud" src="https://img.shields.io/badge/cloud%20dependency-none%20(100%25%20local)-success?style=flat-square" />
-  <img alt="Installer" src="https://img.shields.io/badge/installer-WiX%20MSI%20%2B%20Portable-5C2D91?style=flat-square" />
+  <img alt="Installer" src="https://img.shields.io/badge/installer-WiX%20MSI%20(Signed)-5C2D91?style=flat-square" />
 </p>
 
 ---
@@ -22,9 +22,9 @@
 
 It originated from a real-world **screenshot-injection spyware incident** reported by an acquaintance — a class of threat that injects into legitimate running processes, captures screen data silently, and exfiltrates it without leaving obvious file signatures. Instead of relying solely on static virus signatures, Sentinel observes **system behavior, temporal event sequences, process identity, and authorized context** — running **100% locally** with zero cloud requirement and zero external LLM dependency.
 
-> **Deutsch:** Die aktuelle Abnahmedokumentation für **v1.6.0 – Integrated Immunity** findest du in [`VALIDATION/V1_6_0_INTEGRATED_IMMUNITY_REPORT.md`](VALIDATION/V1_6_0_INTEGRATED_IMMUNITY_REPORT.md) sowie die allgemeinverständliche Gesamtübersicht in [`DOCUMENTATION/TATARUS_AEGIS_SENTINEL_1.4.0_DOKUMENTATION.md`](DOCUMENTATION/TATARUS_AEGIS_SENTINEL_1.4.0_DOKUMENTATION.md) und [`Warum.md`](Warum.md).
+> **Deutsch:** Die aktuelle vollständige Dokumentation für **v1.9.0 – Enterprise Foundations** findest du in [`TATARUS-AEGIS-Sentinel/DOCUMENTATION/NA-AIS_1.9.0_DOKUMENTATION.md`](TATARUS-AEGIS-Sentinel/DOCUMENTATION/NA-AIS_1.9.0_DOKUMENTATION.md), den Testbericht in [`TATARUS-AEGIS-Sentinel/NA-AIS_v1.9.0-Testresultate.md`](TATARUS-AEGIS-Sentinel/NA-AIS_v1.9.0-Testresultate.md) sowie [`Warum.md`](Warum.md).
 
-> **v1.6.0 Highlight:** Full native integration of the official **`TATARUS-Research` SDK v4.0.0** (`RobotMind`, `CortexOrchestrator` Phase 11–15, `IMAGINATIO`, `SyntheticOrganism`, `NERVUS`, `TACMR`) via `immune/tatarus_sdk_adapter.hpp/.cpp` (local zero-LLM Shadow Mode), live `sensor_health_summary` (`7/7 ACTIVE`), verified autonomous firewall block with Ubuntu receiver receipt (`24 B`), and `15/15` `SENTINEL-ATLAS` scenario coverage (`0` false positives, `~18.3 MiB` RAM).
+> **v1.9.0 Highlights:** Asymmetric **ECDSA P-256** policy verification with anti-rollback, **Interactive Control Plane** (`Funde`, `Freigaben` + `REVOKE`, `Quarantäne` + `Restore`, `Policy` tabs over Admin/SYSTEM-only `\\.\pipe\NaAisControl`), **pre-execution allowlist** (hard rules always take precedence), **handle-bound reversible quarantine** with crash-safe recovery ledger, **automatic 100 MiB Evidence Vault rotation** (`VAULT_ROTATION_ANCHOR`), **off-host checkpoint pinning** (`offhost_pin.json`), **self-noise suppression**, **`[ScreenCaptureContext]`** tagging, **live combined RAM/CPU counter** (`~51–58 MB` across all 4 `na_ais_*` processes), **fleet aggregator** (`tools/fleet_status.ps1`), **GitHub Actions CI**, and **65 / 65 unit tests PASS** (`/W4 /WX`, 0 warnings).
 
 ---
 
