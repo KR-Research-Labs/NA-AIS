@@ -29,7 +29,7 @@
 int main() {
     std::cout << "=== SENT-A03 Screenshot-Spyware Scenario TestLab (Harmless / Isolated) ===\n";
 
-    const std::filesystem::path lab_dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\testlab_a03";
+    const std::filesystem::path lab_dir = std::filesystem::temp_directory_path() / "na_ais_testlab_a03";
     std::filesystem::create_directories(lab_dir / "quarantine");
 
     // 1) Spawn a harmless dummy target process (cmd.exe /c ping -n 20 127.0.0.1 >nul)

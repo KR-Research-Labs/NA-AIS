@@ -44,7 +44,7 @@ void record(bool cond, const char* id, const char* desc) {
 int main() {
     std::cout << "=== " << sentinel::kSentinelProductName << " " << sentinel::kSentinelVersionString
               << " — Acceptance Suite ===\n";
-    const std::filesystem::path base = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\vi_suite_tmp";
+    const std::filesystem::path base = std::filesystem::temp_directory_path() / "na_ais_vi_suite_tmp";
     std::error_code ec;
     std::filesystem::remove_all(base, ec);
     std::filesystem::create_directories(base);

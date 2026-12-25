@@ -123,7 +123,7 @@ int main() {
     WSACleanup();
 
     // Test 2: Crash-safe Quarantine WAL replay (simulate crash after INTENT before COMMIT)
-    const std::filesystem::path wal_dir = "H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\wal_test_tmp";
+    const std::filesystem::path wal_dir = std::filesystem::temp_directory_path() / "na_ais_wal_test_tmp";
     std::error_code ec;
     std::filesystem::remove_all(wal_dir, ec);
     std::filesystem::create_directories(wal_dir);
