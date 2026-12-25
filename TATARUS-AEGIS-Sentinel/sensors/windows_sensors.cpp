@@ -344,11 +344,49 @@ RwxDeltaResult WindowsSensorSuite::classify_rwx_delta(
     return res;
 }
 
+void WindowsSensorSuite::record_external_mem_access(std::uint32_t target_pid, std::uint64_t ts_ms) noexcept {
+    if (target_pid == 0) return;
+    try {
+        std::lock_guard<std::mutex> lock(ext_access_mu_);
+        if (recent_external_access_ms_.size() > 2048) {
+            recent_external_access_ms_.clear();
+        }
+        auto& prev = recent_external_access_ms_[target_pid];
+        if (ts_ms >= prev) prev = ts_ms;
+    } catch (...) {}
+}
+
+bool WindowsSensorSuite::has_recent_external_mem_access(std::uint32_t target_pid,
+                                                        std::uint64_t now_ms,
+                                                        std::uint64_t window_ms) const noexcept {
+    if (target_pid == 0) return false;
+    try {
+        std::lock_guard<std::mutex> lock(ext_access_mu_);
+        const auto it = recent_external_access_ms_.find(target_pid);
+        if (it == recent_external_access_ms_.end()) return false;
+        return (now_ms >= it->second) && ((now_ms - it->second) <= window_ms);
+    } catch (...) {
+        return false;
+    }
+}
+
 void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
     auto& st = statuses_[static_cast<std::size_t>(SensorId::MemoryIntegrity)];
-    // Prune RWX snapshots for exited processes (bounded map, PID-reuse safe via pid:ct key).
-    if (rwx_snapshots_.size() > 512) {
-        rwx_snapshots_.clear();
+    // Prune exited PIDs cleanly when bounded cache grows large, preserving live zero-baselines.
+    if (rwx_baselined_.size() > 1024) {
+        std::unordered_set<std::string> alive_keys;
+        alive_keys.reserve(snap.processes.size());
+        for (const auto& p : snap.processes) {
+            alive_keys.insert(std::to_string(p.pid) + ":" + std::to_string(p.creation_time_ft));
+        }
+        for (auto it = rwx_baselined_.begin(); it != rwx_baselined_.end(); ) {
+            if (alive_keys.find(*it) == alive_keys.end()) {
+                rwx_snapshots_.erase(*it);
+                it = rwx_baselined_.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
     // Fair round-robin scan across all eligible processes (avoids starving later PIDs)
     std::uint32_t scanned = 0;
@@ -390,8 +428,9 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
 
         const std::string pkey = std::to_string(proc.pid) + ":" + std::to_string(proc.creation_time_ft);
         auto& prev_regions = rwx_snapshots_[pkey];
-        const bool had_baseline = !prev_regions.empty();
-        const RwxDeltaResult delta = classify_rwx_delta(prev_regions, curr_regions, false);
+        const bool had_baseline = (rwx_baselined_.find(pkey) != rwx_baselined_.end());
+        const bool ext_access = has_recent_external_mem_access(proc.pid, snap.timestamp_unix_ms);
+        const RwxDeltaResult delta = classify_rwx_delta(prev_regions, curr_regions, ext_access);
 
         // Compute lightweight FNV-1a 4KB fingerprint ONLY for newly appeared or protection-changed regions
         std::uint64_t sample_hash_for_log = 0;
@@ -421,11 +460,10 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
             }
         }
         CloseHandle(h);
-        if (curr_regions.empty()) {
-            rwx_snapshots_.erase(pkey);
-        } else {
-            prev_regions = std::move(curr_regions);
-        }
+        // Always retain zero-baseline so a process scanned with 0 RWX regions transitions
+        // accurately to new_regions=1 when its first RWX region later appears.
+        rwx_baselined_.insert(pkey);
+        prev_regions = std::move(curr_regions);
 
         if (delta.total_rwx > 0 && initialized_) {
             SensoryEvent ev;
@@ -449,7 +487,16 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
             ev.revoked = proc.revoked;
             ev.source_api = "VirtualQueryEx+DeltaTracker (User-Mode RoundRobin)";
 
-            if (delta.prot_changed > 0) {
+            if (delta.cross_process_impact && had_baseline) {
+                // Correlated live external EID 8/10 write/thread handle + new/changed RWX region!
+                ev.is_impact_evidence = true;
+                ev.detail = "Cross-process RWX impact correlated: prot_changed=" + std::to_string(delta.prot_changed) +
+                            " new=" + std::to_string(delta.new_regions) +
+                            " total=" + std::to_string(delta.total_rwx) +
+                            (sample_hash_for_log ? (" fp=" + std::to_string(sample_hash_for_log)) : "");
+                ev.severity_hint = std::min(0.95, 0.72 + 0.08 * static_cast<double>(delta.new_regions + delta.prot_changed));
+                ev.is_discrete_impulse = true;
+            } else if (delta.prot_changed > 0) {
                 ev.detail = "Private RWX protection changed: changed=" + std::to_string(delta.prot_changed) +
                             " new=" + std::to_string(delta.new_regions) +
                             " total=" + std::to_string(delta.total_rwx) +
@@ -463,9 +510,9 @@ void WindowsSensorSuite::collect_memory_integrity(SensorSnapshot& snap) {
                 ev.severity_hint = std::min(0.85, 0.35 + 0.12 * static_cast<double>(delta.new_regions));
                 ev.is_discrete_impulse = true;
             } else {
-                // Unchanged existing region (or initial baseline): continuous observation ONLY,
-                // never escalates by mere repetition!
-                ev.detail = "Private RWX regions unchanged: " + std::to_string(delta.total_rwx);
+                // Metadata (BaseAddress/RegionSize/Protect) unchanged since previous scan;
+                // non-cryptographic FNV-1a fingerprint is computed only on transitions.
+                ev.detail = "Private RWX metadata unchanged: " + std::to_string(delta.total_rwx);
                 ev.severity_hint = std::min(0.12, 0.03 + 0.015 * static_cast<double>(delta.total_rwx));
                 ev.is_discrete_impulse = false;
             }

@@ -568,6 +568,20 @@ int main() {
               "EDGE-DEDUP-01", "Identical EID 10 edge within 5s deduplicates impulse and records repeat count");
     }
 
+    // RWX-LIVE-01: Live external access window + zero-baseline transition correlation
+    {
+        sentinel::sensors::WindowsSensorSuite ws;
+        const std::uint64_t t0 = 1798178000000ULL;
+        ws.record_external_mem_access(42424, t0);
+        const bool in_win = ws.has_recent_external_mem_access(42424, t0 + 4000ULL, 10000ULL);
+        const bool out_win = ws.has_recent_external_mem_access(42424, t0 + 15000ULL, 10000ULL);
+        std::unordered_map<std::uint64_t, sentinel::sensors::RwxRegionInfo> empty_prev, first_rwx;
+        first_rwx[0x3000] = { 0x3000, 4096, 0x40, 0xCC };
+        const auto d_zero = sentinel::sensors::WindowsSensorSuite::classify_rwx_delta(empty_prev, first_rwx, in_win);
+        check(in_win && !out_win && d_zero.new_regions == 1 && d_zero.cross_process_impact,
+              "RWX-LIVE-01", "Live external access window correlates with zero-baseline first RWX transition");
+    }
+
     // Clean up test_tmp
     std::error_code ec;
     std::filesystem::remove_all("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp", ec);

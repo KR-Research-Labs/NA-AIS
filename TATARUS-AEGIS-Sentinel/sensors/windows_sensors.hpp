@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -60,6 +61,12 @@ public:
         const std::unordered_map<std::uint64_t, RwxRegionInfo>& curr,
         bool recent_external_access) noexcept;
 
+    // Live cross-process memory-access correlation (fed by Sysmon EID 8 / EID 10 events).
+    void record_external_mem_access(std::uint32_t target_pid, std::uint64_t ts_ms) noexcept;
+    [[nodiscard]] bool has_recent_external_mem_access(std::uint32_t target_pid,
+                                                      std::uint64_t now_ms,
+                                                      std::uint64_t window_ms = 10000ULL) const noexcept;
+
     // Optional: authorize a device instance ID or maintenance window note.
     void set_maintenance_window_active(bool active) noexcept { maintenance_window_ = active; }
     [[nodiscard]] bool maintenance_window_active() const noexcept { return maintenance_window_; }
@@ -89,8 +96,13 @@ private:
     std::unordered_map<std::string, std::uint64_t> conn_counts_;
     std::unordered_map<std::string, std::string> file_hash_cache_;
     std::unordered_map<std::string, bool> file_sig_cache_;
-    // Bounded per-(pid:creation_time_ft) RWX region snapshot cache for state-delta detection
+    // Bounded per-(pid:creation_time_ft) RWX region snapshot cache for state-delta detection.
+    // rwx_baselined_ retains zero-baselines so a process scanned with 0 RWX regions is
+    // accurately flagged as a new transition when its first RWX region later appears.
     std::unordered_map<std::string, std::unordered_map<std::uint64_t, RwxRegionInfo>> rwx_snapshots_;
+    std::unordered_set<std::string> rwx_baselined_;
+    mutable std::mutex ext_access_mu_;
+    std::unordered_map<std::uint32_t, std::uint64_t> recent_external_access_ms_;
     std::array<SensorStatusSnapshot, static_cast<std::size_t>(SensorId::Count)> statuses_{};
 
     std::filesystem::path self_exe_path_;

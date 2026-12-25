@@ -576,6 +576,14 @@ int main(int argc, char* argv[]) {
             constexpr std::size_t kMaxSdkObsPerTick = 4; // Keep live Protect loop deterministic & low-latency
             while (bus.pop(ev, 0)) {
                 processed_any = true;
+                // Wire live Sysmon EID 8 / non-routine EID 10 into WindowsSensorSuite's RWX delta
+                // correlator so cross_process_impact can fire in live operation.
+                if (ev.target_pid != 0 &&
+                    (ev.detail.find("CreateRemoteThread") != std::string::npos ||
+                     (ev.detail.find("ProcessAccess") != std::string::npos &&
+                      ev.detail.find("(Routine)") == std::string::npos))) {
+                    sensors.record_external_mem_access(ev.target_pid, ev.timestamp_unix_ms);
+                }
                 const bool is_crit = sentinel::sensors::WindowsSensorSuite::is_critical_windows_process(ev.process_name);
                 const bool degraded = (ev.quality == sentinel::SensorHealth::Error || ev.quality == sentinel::SensorHealth::Unavailable);
                 auto assessment = engine.evaluate(ev, is_crit, degraded);
