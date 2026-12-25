@@ -27,11 +27,13 @@ int main(int argc, char* argv[]) {
         key.assign(d.begin(), d.end());
     }
 
-    const auto res = sentinel::forensics::EvidenceVault::verify_jsonl_file(vault_path, key);
+    std::size_t segments = 0;
+    const auto res = sentinel::forensics::EvidenceVault::verify_segment_chain(vault_path, key, &segments);
     const char* verdict = !res.valid ? "INVALID_OR_TAMPERED"
                         : key.empty() ? "VALID_HASH_CHAIN_ONLY"
                         : "VALID_AUTHENTICATED";
     std::cout << "Evidence Vault Verification: " << verdict << "\n"
+              << "  Segments checked: " << segments << "\n"
               << "  Records checked : " << res.records_checked << "\n"
               << "  Sequence gaps   : " << res.sequence_gaps << "\n"
               << "  Hash mismatches : " << res.hash_mismatches << "\n";

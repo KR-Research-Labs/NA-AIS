@@ -188,6 +188,17 @@ VaultOpenStatus EvidenceVault::open_persistent(const std::filesystem::path& vaul
     }
 
     std::error_code ec;
+    const auto rot_intent_path = vault_path.parent_path() / (vault_path.stem().string() + ".rotation.intent");
+    if (std::filesystem::exists(rot_intent_path, ec)) {
+        // Crash occurred mid-rotation before VAULT_ROTATION_ANCHOR was flushed.
+        if (!std::filesystem::exists(vault_path, ec) || std::filesystem::file_size(vault_path, ec) == 0) {
+            verify_out.valid = false;
+            verify_out.first_error = "INCOMPLETE_ROTATION: rotation.intent present with missing/empty active vault";
+            recovery_locked_ = true;
+            return VaultOpenStatus::CorruptedPreserved;
+        }
+        // Active vault already exists; remove stale intent only after verifying it below.
+    }
     if (!std::filesystem::exists(vault_path, ec) || std::filesystem::file_size(vault_path, ec) == 0) {
         verify_out.valid = true;
         return VaultOpenStatus::OpenedNew;
@@ -198,6 +209,9 @@ VaultOpenStatus EvidenceVault::open_persistent(const std::filesystem::path& vaul
         // CRITICAL: preserve existing evidence file untouched and lock vault against silent overwrite!
         recovery_locked_ = true;
         return VaultOpenStatus::CorruptedPreserved;
+    }
+    if (std::filesystem::exists(rot_intent_path, ec)) {
+        std::filesystem::remove(rot_intent_path, ec);
     }
 
     // Verify checkpoint to detect silent truncation or rollback.
@@ -293,49 +307,62 @@ VaultRecord EvidenceVault::append(std::uint64_t timestamp_unix_ms,
                 const auto seg_name = stem + "_seg_" + std::to_string(prev_seq) + "_" +
                                       std::to_string(timestamp_unix_ms) + vault_path_.extension().string();
                 const auto seg_path = vault_path_.parent_path() / seg_name;
-                std::error_code mv_ec;
-                std::filesystem::rename(vault_path_, seg_path, mv_ec);
-                if (!mv_ec) {
-                    ++rotation_count_;
-                    // Keep GLOBAL monotonic sequence & hash chain unbroken across segments!
-                    // Zero regression for NaAisCollector anti-replay and zero checkpoint rollback.
-                    VaultRecord anchor;
-                    anchor.sequence = rec.sequence;
-                    anchor.key_generation = key_gen_;
-                    anchor.timestamp_unix_ms = timestamp_unix_ms;
-                    anchor.received_unix_ms = (received_unix_ms > 0) ? received_unix_ms : timestamp_unix_ms;
-                    anchor.event_type = "VAULT_ROTATION_ANCHOR";
-                    anchor.payload_json = "prev_segment=" + seg_name +
-                                          ";prev_seq=" + std::to_string(prev_seq) +
-                                          ";prev_head=" + prev_head +
-                                          ";rotation=" + std::to_string(rotation_count_);
-                    anchor.prev_hash_hex = prev_head;
-                    const std::string abody = canonical_body(anchor);
-                    Sha256Digest ah{};
-                    (void)crypto::sha256_string(abody, ah);
-                    anchor.record_hash_hex = crypto::to_hex(ah);
-                    Sha256Digest amac{};
-                    (void)crypto::hmac_sha256(
-                        key_,
-                        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(abody.data()), abody.size()),
-                        amac);
-                    anchor.hmac_hex = crypto::to_hex(amac);
-                    if (write_line_durable(vault_path_, format_record_jsonl(anchor))) {
-                        head_hash_hex_ = anchor.record_hash_hex;
-                        ++record_count_;
-                        // Advance actual event to next global monotonic sequence chained to anchor
-                        rec.sequence = next_seq_++;
-                        rec.prev_hash_hex = head_hash_hex_;
-                        const std::string rbody = canonical_body(rec);
-                        Sha256Digest rh{};
-                        (void)crypto::sha256_string(rbody, rh);
-                        rec.record_hash_hex = crypto::to_hex(rh);
-                        Sha256Digest rmac{};
+                const auto rot_intent_path = vault_path_.parent_path() / (stem + ".rotation.intent");
+                // Write durable rotation intent BEFORE renaming active segment (crash-safe!)
+                const std::string intent_line = "prev_segment=" + seg_name +
+                                                ";prev_seq=" + std::to_string(prev_seq) +
+                                                ";prev_head=" + prev_head +
+                                                ";anchor_seq=" + std::to_string(rec.sequence);
+                if (write_line_durable(rot_intent_path, intent_line)) {
+                    std::error_code mv_ec;
+                    std::filesystem::rename(vault_path_, seg_path, mv_ec);
+                    if (!mv_ec) {
+                        ++rotation_count_;
+                        // Keep GLOBAL monotonic sequence & hash chain unbroken across segments!
+                        // Zero regression for NaAisCollector anti-replay and zero checkpoint rollback.
+                        VaultRecord anchor;
+                        anchor.sequence = rec.sequence;
+                        anchor.key_generation = key_gen_;
+                        anchor.timestamp_unix_ms = timestamp_unix_ms;
+                        anchor.received_unix_ms = (received_unix_ms > 0) ? received_unix_ms : timestamp_unix_ms;
+                        anchor.event_type = "VAULT_ROTATION_ANCHOR";
+                        anchor.payload_json = "prev_segment=" + seg_name +
+                                              ";prev_seq=" + std::to_string(prev_seq) +
+                                              ";prev_head=" + prev_head +
+                                              ";rotation=" + std::to_string(rotation_count_);
+                        anchor.prev_hash_hex = prev_head;
+                        const std::string abody = canonical_body(anchor);
+                        Sha256Digest ah{};
+                        (void)crypto::sha256_string(abody, ah);
+                        anchor.record_hash_hex = crypto::to_hex(ah);
+                        Sha256Digest amac{};
                         (void)crypto::hmac_sha256(
                             key_,
-                            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(rbody.data()), rbody.size()),
-                            rmac);
-                        rec.hmac_hex = crypto::to_hex(rmac);
+                            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(abody.data()), abody.size()),
+                            amac);
+                        anchor.hmac_hex = crypto::to_hex(amac);
+                        if (write_line_durable(vault_path_, format_record_jsonl(anchor))) {
+                            std::error_code rm_ec;
+                            std::filesystem::remove(rot_intent_path, rm_ec);
+                            head_hash_hex_ = anchor.record_hash_hex;
+                            ++record_count_;
+                            // Advance actual event to next global monotonic sequence chained to anchor
+                            rec.sequence = next_seq_++;
+                            rec.prev_hash_hex = head_hash_hex_;
+                            const std::string rbody = canonical_body(rec);
+                            Sha256Digest rh{};
+                            (void)crypto::sha256_string(rbody, rh);
+                            rec.record_hash_hex = crypto::to_hex(rh);
+                            Sha256Digest rmac{};
+                            (void)crypto::hmac_sha256(
+                                key_,
+                                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(rbody.data()), rbody.size()),
+                                rmac);
+                            rec.hmac_hex = crypto::to_hex(rmac);
+                        }
+                    } else {
+                        std::error_code rm_ec;
+                        std::filesystem::remove(rot_intent_path, rm_ec);
                     }
                 }
             }
@@ -895,6 +922,206 @@ bool EvidenceVault::verify_offhost_pin(const std::filesystem::path& pin_path,
     if (!crypto::constant_time_equal(expected, actual)) return false;
     if (cp_out) *cp_out = cp;
     return true;
+}
+
+namespace {
+std::string parse_anchor_field(const std::string& payload, const std::string& key) {
+    const std::string prefix = key + "=";
+    const auto pos = payload.find(prefix);
+    if (pos == std::string::npos) return {};
+    const auto start = pos + prefix.size();
+    const auto end = payload.find(';', start);
+    return (end == std::string::npos) ? payload.substr(start) : payload.substr(start, end - start);
+}
+
+bool read_first_record(const std::filesystem::path& path,
+                       std::string& event_type_out,
+                       std::string& payload_out,
+                       std::uint64_t& seq_out,
+                       std::string& prev_hash_out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) return false;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        bool ok_seq = false, ok_t = false, ok_p = false, ok_h = false;
+        seq_out = extract_json_u64(line, "seq", ok_seq);
+        event_type_out = extract_json_string(line, "type", ok_t);
+        payload_out = extract_json_string(line, "payload", ok_p);
+        prev_hash_out = extract_json_string(line, "prev", ok_h);
+        return ok_seq && ok_t && ok_p && ok_h;
+    }
+    return false;
+}
+} // namespace
+
+VaultVerifyResult EvidenceVault::verify_segment_chain(const std::filesystem::path& active_path,
+                                                      std::span<const std::uint8_t> key,
+                                                      std::size_t* segments_checked_out) {
+    VaultVerifyResult total;
+    std::filesystem::path current = active_path;
+    std::unordered_set<std::string> visited;
+    std::size_t seg_count = 0;
+    bool has_expected_tail = false;
+    std::uint64_t expected_last_seq = 0;
+    std::string expected_last_hash;
+
+    while (!current.empty()) {
+        const std::string key_str = current.lexically_normal().string();
+        if (!visited.insert(key_str).second) {
+            total.valid = false;
+            total.first_error = "CYCLE_DETECTED in vault rotation chain at " + current.filename().string();
+            break;
+        }
+        std::error_code ec;
+        if (!std::filesystem::exists(current, ec)) {
+            total.valid = false;
+            total.first_error = "MISSING_PREV_SEGMENT: " + current.filename().string();
+            break;
+        }
+        const auto seg_res = verify_jsonl_file(current, key);
+        ++seg_count;
+        total.records_checked += seg_res.records_checked;
+        total.sequence_gaps += seg_res.sequence_gaps;
+        total.duplicate_sequences += seg_res.duplicate_sequences;
+        total.hash_mismatches += seg_res.hash_mismatches;
+        total.hmac_mismatches += seg_res.hmac_mismatches;
+        total.truncated_lines += seg_res.truncated_lines;
+        if (seg_count == 1) {
+            total.last_sequence = seg_res.last_sequence;
+            total.last_key_generation = seg_res.last_key_generation;
+            total.last_hash_hex = seg_res.last_hash_hex;
+        }
+        if (!seg_res.valid) {
+            total.valid = false;
+            if (total.first_error.empty()) {
+                total.first_error = current.filename().string() + ": " + seg_res.first_error;
+            }
+            break;
+        }
+        if (has_expected_tail &&
+            (seg_res.last_sequence != expected_last_seq || seg_res.last_hash_hex != expected_last_hash)) {
+            total.valid = false;
+            ++total.hash_mismatches;
+            total.first_error = "SEGMENT_LINK_MISMATCH at " + current.filename().string() +
+                                " (expected seq=" + std::to_string(expected_last_seq) +
+                                ", got " + std::to_string(seg_res.last_sequence) + ")";
+            break;
+        }
+        std::string ftype, fpayload, fprev;
+        std::uint64_t fseq = 0;
+        if (read_first_record(current, ftype, fpayload, fseq, fprev) && ftype == "VAULT_ROTATION_ANCHOR") {
+            const std::string prev_seg = parse_anchor_field(fpayload, "prev_segment");
+            const std::string prev_seq_s = parse_anchor_field(fpayload, "prev_seq");
+            const std::string prev_head_s = parse_anchor_field(fpayload, "prev_head");
+            if (prev_seg.empty() || prev_seq_s.empty() || prev_head_s.empty()) {
+                total.valid = false;
+                total.first_error = "MALFORMED_ROTATION_ANCHOR in " + current.filename().string();
+                break;
+            }
+            try {
+                expected_last_seq = std::stoull(prev_seq_s);
+            } catch (...) {
+                total.valid = false;
+                total.first_error = "INVALID_PREV_SEQ in rotation anchor of " + current.filename().string();
+                break;
+            }
+            expected_last_hash = prev_head_s;
+            has_expected_tail = true;
+            current = current.parent_path() / prev_seg;
+            continue;
+        }
+        total.valid = true;
+        break;
+    }
+
+    if (segments_checked_out) *segments_checked_out = seg_count;
+    return total;
+}
+
+VaultVerifyResult EvidenceVault::verify_segment_chain_with_keys(const std::filesystem::path& active_path,
+                                                                const crypto::KeyManager& keys,
+                                                                std::size_t* segments_checked_out) {
+    VaultVerifyResult total;
+    std::filesystem::path current = active_path;
+    std::unordered_set<std::string> visited;
+    std::size_t seg_count = 0;
+    bool has_expected_tail = false;
+    std::uint64_t expected_last_seq = 0;
+    std::string expected_last_hash;
+
+    while (!current.empty()) {
+        const std::string key_str = current.lexically_normal().string();
+        if (!visited.insert(key_str).second) {
+            total.valid = false;
+            total.first_error = "CYCLE_DETECTED in vault rotation chain at " + current.filename().string();
+            break;
+        }
+        std::error_code ec;
+        if (!std::filesystem::exists(current, ec)) {
+            total.valid = false;
+            total.first_error = "MISSING_PREV_SEGMENT: " + current.filename().string();
+            break;
+        }
+        const auto seg_res = verify_jsonl_with_keys(current, keys);
+        ++seg_count;
+        total.records_checked += seg_res.records_checked;
+        total.sequence_gaps += seg_res.sequence_gaps;
+        total.duplicate_sequences += seg_res.duplicate_sequences;
+        total.hash_mismatches += seg_res.hash_mismatches;
+        total.hmac_mismatches += seg_res.hmac_mismatches;
+        total.truncated_lines += seg_res.truncated_lines;
+        if (seg_count == 1) {
+            total.last_sequence = seg_res.last_sequence;
+            total.last_key_generation = seg_res.last_key_generation;
+            total.last_hash_hex = seg_res.last_hash_hex;
+        }
+        if (!seg_res.valid) {
+            total.valid = false;
+            if (total.first_error.empty()) {
+                total.first_error = current.filename().string() + ": " + seg_res.first_error;
+            }
+            break;
+        }
+        if (has_expected_tail &&
+            (seg_res.last_sequence != expected_last_seq || seg_res.last_hash_hex != expected_last_hash)) {
+            total.valid = false;
+            ++total.hash_mismatches;
+            total.first_error = "SEGMENT_LINK_MISMATCH at " + current.filename().string() +
+                                " (expected seq=" + std::to_string(expected_last_seq) +
+                                ", got " + std::to_string(seg_res.last_sequence) + ")";
+            break;
+        }
+        std::string ftype, fpayload, fprev;
+        std::uint64_t fseq = 0;
+        if (read_first_record(current, ftype, fpayload, fseq, fprev) && ftype == "VAULT_ROTATION_ANCHOR") {
+            const std::string prev_seg = parse_anchor_field(fpayload, "prev_segment");
+            const std::string prev_seq_s = parse_anchor_field(fpayload, "prev_seq");
+            const std::string prev_head_s = parse_anchor_field(fpayload, "prev_head");
+            if (prev_seg.empty() || prev_seq_s.empty() || prev_head_s.empty()) {
+                total.valid = false;
+                total.first_error = "MALFORMED_ROTATION_ANCHOR in " + current.filename().string();
+                break;
+            }
+            try {
+                expected_last_seq = std::stoull(prev_seq_s);
+            } catch (...) {
+                total.valid = false;
+                total.first_error = "INVALID_PREV_SEQ in rotation anchor of " + current.filename().string();
+                break;
+            }
+            expected_last_hash = prev_head_s;
+            has_expected_tail = true;
+            current = current.parent_path() / prev_seg;
+            continue;
+        }
+        total.valid = true;
+        break;
+    }
+
+    if (segments_checked_out) *segments_checked_out = seg_count;
+    return total;
 }
 
 } // namespace sentinel::forensics

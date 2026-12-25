@@ -10,9 +10,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <bcrypt.h>
 
+#include <cstring>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 namespace sentinel::enforcement {
 
@@ -485,21 +488,75 @@ EnforcementResult EnforcementEngine::quarantine_file(const std::filesystem::path
             return res;
         }
 
+        // Handle-bound quarantine: open with GENERIC_READ | DELETE and FILE_SHARE_READ ONLY
+        // so no external writer/deleter can modify or swap the file between hash verification
+        // and SetFileInformationByHandle(FileRenameInfo). Zero close/reopen TOCTOU window!
+        HANDLE fh = CreateFileW(
+            path.c_str(),
+            GENERIC_READ | DELETE,
+            FILE_SHARE_READ,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            nullptr);
+        if (fh == INVALID_HANDLE_VALUE) {
+            const DWORD err = GetLastError();
+            res.win32_error = err;
+            res.executed_action = PolicyAction::Alert;
+            res.action_state = ActionState::Failed;
+            res.outcome = (err == ERROR_ACCESS_DENIED)
+                              ? EnforcementOutcome::FailedAccessDenied
+                              : EnforcementOutcome::FailedOsError;
+            res.detail = "Cannot open target file handle for quarantine (err=" + std::to_string(err) + ")";
+            return res;
+        }
+        BY_HANDLE_FILE_INFORMATION bfi{};
+        if (!GetFileInformationByHandle(fh, &bfi) || (bfi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            CloseHandle(fh);
+            res.executed_action = PolicyAction::Alert;
+            res.action_state = ActionState::Failed;
+            res.outcome = EnforcementOutcome::BlockedBySafetyGuard;
+            res.detail = "Refused to quarantine symlink/reparse point (handle-verified)";
+            return res;
+        }
+        const std::uint64_t fsize =
+            (static_cast<std::uint64_t>(bfi.nFileSizeHigh) << 32U) | static_cast<std::uint64_t>(bfi.nFileSizeLow);
+
+        // Stream SHA-256 directly from the open locked HANDLE
         Sha256Digest digest{};
-        if (!crypto::sha256_file(path, digest)) {
+        bool hash_ok = false;
+        BCRYPT_ALG_HANDLE hAlg = nullptr;
+        BCRYPT_HASH_HANDLE hHash = nullptr;
+        if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0 &&
+            BCryptCreateHash(hAlg, &hHash, nullptr, 0, nullptr, 0, 0) == 0) {
+            std::vector<std::uint8_t> buf(65536);
+            DWORD nread = 0;
+            bool read_ok = true;
+            while (ReadFile(fh, buf.data(), static_cast<DWORD>(buf.size()), &nread, nullptr)) {
+                if (nread == 0) break;
+                if (BCryptHashData(hHash, buf.data(), nread, 0) != 0) { read_ok = false; break; }
+            }
+            if (read_ok && BCryptFinishHash(hHash, digest.data(), static_cast<ULONG>(digest.size()), 0) == 0) {
+                hash_ok = true;
+            }
+        }
+        if (hHash) BCryptDestroyHash(hHash);
+        if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
+        if (!hash_ok) {
+            CloseHandle(fh);
             res.executed_action = PolicyAction::Alert;
             res.action_state = ActionState::Failed;
             res.outcome = EnforcementOutcome::FailedAccessDenied;
-            res.detail = "Cannot hash target file before quarantine";
+            res.detail = "Cannot hash open target file handle before quarantine";
             return res;
         }
 
         std::filesystem::create_directories(quarantine_dir_, ec);
-        const std::uint64_t fsize = std::filesystem::file_size(path, ec);
         const std::string hex = crypto::to_hex(digest);
         if (!expected_sha256_hex.empty()) {
             Sha256Digest exp{};
             if (!crypto::from_hex(expected_sha256_hex, exp) || !crypto::constant_time_equal(digest, exp)) {
+                CloseHandle(fh);
                 res.executed_action = PolicyAction::Alert;
                 res.action_state = ActionState::Failed;
                 res.outcome = EnforcementOutcome::FailedIdentityMismatch;
@@ -513,6 +570,7 @@ EnforcementResult EnforcementEngine::quarantine_file(const std::filesystem::path
 
         // Write-Ahead Intent flushed durably BEFORE moving the file (crash-safe!)
         if (!append_wal_durable_locked("INTENT", qid, path.string(), stored.string(), hex)) {
+            CloseHandle(fh);
             res.executed_action = PolicyAction::Alert;
             res.action_state = ActionState::Failed;
             res.outcome = EnforcementOutcome::FailedOsError;
@@ -520,16 +578,33 @@ EnforcementResult EnforcementEngine::quarantine_file(const std::filesystem::path
             return res;
         }
 
-        if (!MoveFileExW(path.c_str(), stored.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) {
+        // Rename on the EXACT SAME open HANDLE (zero TOCTOU)!
+        const std::wstring dst_w = stored.wstring();
+        const std::size_t rename_bytes =
+            offsetof(FILE_RENAME_INFO, FileName) + (dst_w.size() + 1) * sizeof(wchar_t);
+        std::vector<std::uint8_t> rbuf(rename_bytes, 0);
+        auto* rinfo = reinterpret_cast<FILE_RENAME_INFO*>(rbuf.data());
+        rinfo->ReplaceIfExists = FALSE;
+        rinfo->RootDirectory = nullptr;
+        rinfo->FileNameLength = static_cast<DWORD>(dst_w.size() * sizeof(wchar_t));
+        std::memcpy(rinfo->FileName, dst_w.c_str(), dst_w.size() * sizeof(wchar_t));
+
+        BOOL moved = SetFileInformationByHandle(fh, FileRenameInfo, rinfo, static_cast<DWORD>(rbuf.size()));
+        DWORD move_err = moved ? 0 : GetLastError();
+        CloseHandle(fh);
+        if (!moved && move_err == ERROR_NOT_SAME_DEVICE) {
+            moved = MoveFileExW(path.c_str(), stored.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH);
+            move_err = moved ? 0 : GetLastError();
+        }
+        if (!moved) {
             (void)append_wal_durable_locked("ABORTED", qid, path.string(), stored.string(), hex);
-            const DWORD err = GetLastError();
-            res.win32_error = err;
+            res.win32_error = move_err;
             res.executed_action = PolicyAction::Alert;
             res.action_state = ActionState::Failed;
-            res.outcome = (err == ERROR_ACCESS_DENIED)
+            res.outcome = (move_err == ERROR_ACCESS_DENIED)
                               ? EnforcementOutcome::FailedAccessDenied
                               : EnforcementOutcome::FailedOsError;
-            res.detail = "MoveFileExW quarantine failed with Win32 error " + std::to_string(err);
+            res.detail = "Handle-bound quarantine move failed with Win32 error " + std::to_string(move_err);
             return res;
         }
 

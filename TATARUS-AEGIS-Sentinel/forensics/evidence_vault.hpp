@@ -106,6 +106,14 @@ public:
                                                              std::span<const std::uint8_t> key);
     [[nodiscard]] static VaultVerifyResult verify_jsonl_with_keys(const std::filesystem::path& path,
                                                                   const crypto::KeyManager& keys);
+    // Multi-segment archive verifier: walks VAULT_ROTATION_ANCHOR links backwards across
+    // all archived segments, detects missing/tampered predecessors, and verifies prev_seq/prev_head.
+    [[nodiscard]] static VaultVerifyResult verify_segment_chain(const std::filesystem::path& active_path,
+                                                                std::span<const std::uint8_t> key,
+                                                                std::size_t* segments_checked_out = nullptr);
+    [[nodiscard]] static VaultVerifyResult verify_segment_chain_with_keys(const std::filesystem::path& active_path,
+                                                                          const crypto::KeyManager& keys,
+                                                                          std::size_t* segments_checked_out = nullptr);
     [[nodiscard]] static bool verify_checkpoint_file(const std::filesystem::path& cp_path,
                                                      const crypto::KeyManager& keys,
                                                      VaultCheckpoint& cp_out);

@@ -875,6 +875,35 @@ int main() {
         check(rot_check.valid && rot_check.records_checked == 2 && rot_check.sequence_gaps == 0 && rot_check.hash_mismatches == 0,
               "ROT-02", "Rotated vault segment verifies cleanly with VAULT_ROTATION_ANCHOR");
 
+        // ROT-03: Full multi-segment archive chain verifies backwards across ALL segments
+        std::size_t segs_checked = 0;
+        const auto full_chain = sentinel::forensics::EvidenceVault::verify_segment_chain_with_keys(rv_path, rot_km, &segs_checked);
+        check(full_chain.valid && segs_checked >= 2 && full_chain.records_checked == 3 &&
+              full_chain.sequence_gaps == 0 && full_chain.hash_mismatches == 0,
+              "ROT-03", "verify_segment_chain_with_keys validates entire rotated archive history");
+
+        // ROT-04: Deleting an archived predecessor segment is caught as MISSING_PREV_SEGMENT
+        for (const auto& entry : std::filesystem::directory_iterator(rot_dir)) {
+            if (entry.path().filename().string().find("_seg_") != std::string::npos) {
+                std::filesystem::remove(entry.path());
+            }
+        }
+        const auto missing_res = sentinel::forensics::EvidenceVault::verify_segment_chain_with_keys(rv_path, rot_km);
+        check(!missing_res.valid && missing_res.first_error.find("MISSING_PREV_SEGMENT") != std::string::npos,
+              "ROT-04", "Missing archived vault segment is detected as INVALID (MISSING_PREV_SEGMENT)");
+
+        // ROT-05: Crash-safe rotation intent marker locks recovery when active vault is missing
+        const auto crash_dir = al_dir / "rot_crash";
+        std::filesystem::create_directories(crash_dir);
+        const auto cv_path = crash_dir / "vault.jsonl";
+        { std::ofstream out(crash_dir / "vault.rotation.intent", std::ios::binary | std::ios::trunc); out << "prev_segment=old.jsonl\n"; }
+        sentinel::forensics::EvidenceVault crash_vault(rot_km.active_key(), rot_km.active_generation());
+        sentinel::forensics::VaultVerifyResult cv_vr{};
+        const auto cv_st = crash_vault.open_persistent(cv_path, rot_km, cv_vr);
+        check(cv_st == sentinel::forensics::VaultOpenStatus::CorruptedPreserved &&
+              cv_vr.first_error.find("INCOMPLETE_ROTATION") != std::string::npos,
+              "ROT-05", "Unfinished rotation.intent locks vault into CorruptedPreserved recovery");
+
         // QTN-01: Quarantine aborts safely when expected_sha256_hex does not match current file
         const auto q_target = al_dir / "qtn_check.bin";
         { std::ofstream out(q_target, std::ios::binary | std::ios::trunc); out << "unchanged-content"; }

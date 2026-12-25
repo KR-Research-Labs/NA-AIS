@@ -244,8 +244,18 @@ std::size_t recover_suspended(const std::filesystem::path& ledger_path,
     for (const auto& e : entries) {
         HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME, FALSE, e.pid);
         if (!h) {
-            write_log(log_path, "SKIP pid=" + std::to_string(e.pid) + " ct=" + std::to_string(e.creation_time_ft) +
-                                    " (process exited or inaccessible); reason=" + reason);
+            const DWORD err = GetLastError();
+            if (err == ERROR_INVALID_PARAMETER) {
+                write_log(log_path, "DROP_EXITED pid=" + std::to_string(e.pid) +
+                                        " ct=" + std::to_string(e.creation_time_ft) +
+                                        " (confirmed exited); reason=" + reason);
+            } else {
+                // Transient access/OS error: KEEP ledger entry so we never strand a live suspended process!
+                remaining.push_back(e);
+                write_log(log_path, "KEEP_TRANSIENT_INACCESSIBLE pid=" + std::to_string(e.pid) +
+                                        " ct=" + std::to_string(e.creation_time_ft) +
+                                        " err=" + std::to_string(err) + "; reason=" + reason);
+            }
             continue;
         }
         sentinel::ProcessIdentity live{};

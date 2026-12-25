@@ -516,14 +516,38 @@ bool load_signed_network_policy(const std::filesystem::path& policy_json_path,
             return false;
         }
 
-        // Anti-rollback protection (fail-closed): reject any policy older than highest accepted version,
-        // reject unreadable/corrupted state files, and require durable persistence of new minimum version.
+        // Anti-rollback protection (DPAPI-protected & strictly fail-closed):
+        // reject any policy older than highest accepted version, reject tampered/unreadable state files,
+        // and require durable persistence of new minimum version.
         if (!rollback_state_path.empty()) {
             std::uint64_t last_version = 0;
             std::error_code rb_ec;
             if (std::filesystem::exists(rollback_state_path, rb_ec)) {
                 std::ifstream rin(rollback_state_path);
-                if (!rin.is_open() || !(rin >> last_version)) {
+                std::string raw_rb;
+                if (!rin.is_open() || !(rin >> raw_rb) || raw_rb.empty()) {
+                    out.status = PolicyLoadStatus::InvalidOrTampered;
+                    out.error_detail = "Anti-rollback state file unreadable or corrupted";
+                    return false;
+                }
+                std::string plain_ver;
+                if (raw_rb.rfind("DPAPI-V1:", 0) == 0) {
+                    std::vector<std::uint8_t> cipher, plain;
+                    if (!crypto::bytes_from_hex(raw_rb.substr(9), cipher) ||
+                        !crypto::dpapi_unprotect(cipher, plain) || plain.empty()) {
+                        out.status = PolicyLoadStatus::InvalidOrTampered;
+                        out.error_detail = "DPAPI anti-rollback state authentication failed";
+                        return false;
+                    }
+                    plain_ver.assign(reinterpret_cast<const char*>(plain.data()), plain.size());
+                } else {
+                    plain_ver = raw_rb;
+                }
+                try {
+                    std::size_t idx = 0;
+                    last_version = std::stoull(plain_ver, &idx);
+                    if (idx != plain_ver.size()) throw std::runtime_error("trailing");
+                } catch (...) {
                     out.status = PolicyLoadStatus::InvalidOrTampered;
                     out.error_detail = "Anti-rollback state file unreadable or corrupted";
                     return false;
@@ -536,7 +560,19 @@ bool load_signed_network_policy(const std::filesystem::path& policy_json_path,
                 return false;
             }
             if (version > last_version) {
-                if (!atomic_write_text(rollback_state_path, std::to_string(version) + "\n")) {
+                const std::string vs = std::to_string(version);
+                std::vector<std::uint8_t> cipher;
+                std::string state_payload;
+                if (crypto::dpapi_protect(
+                        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(vs.data()), vs.size()),
+                        cipher, /*local_machine=*/true)) {
+                    state_payload = "DPAPI-V1:" + crypto::bytes_to_hex(cipher) + "\n";
+                } else {
+                    out.status = PolicyLoadStatus::InvalidOrTampered;
+                    out.error_detail = "Failed to DPAPI-protect anti-rollback state (fail-closed)";
+                    return false;
+                }
+                if (!atomic_write_text(rollback_state_path, state_payload)) {
                     out.status = PolicyLoadStatus::InvalidOrTampered;
                     out.error_detail = "Failed to persist anti-rollback state (fail-closed)";
                     return false;

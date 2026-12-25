@@ -13,9 +13,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout TATARUS-Research SDK
+        uses: actions/checkout@v4
+        with:
+          repository: KR-Research-Labs/TATARUS-Research
+          path: deps/TATARUS-Research
+
       - name: Configure CMake (x64)
         working-directory: TATARUS-AEGIS-Sentinel
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 -DTATARUS_DIR="${{ github.workspace }}/deps/TATARUS-Research" -DAI_SHIELD_DIR="${{ vars.AI_SHIELD_DIR || 'H:/AI_Secure/AI-Shield' }}" -DOPENCL_INC_DIR="${{ vars.OPENCL_INC_DIR || 'H:/AI_Secure/CC_OpenCl_Enterprise' }}"
 
       - name: Build Release (/W4 /WX)
         working-directory: TATARUS-AEGIS-Sentinel

@@ -454,12 +454,34 @@ void ProcessIdentityResolver::mark_jit_runtime(const std::string& guid, std::uin
     } catch (...) {}
 }
 
+std::string make_file_id_cache_key(const std::string& path_utf8) {
+    const std::string lower = to_lower_ascii(path_utf8);
+    if (lower.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, path_utf8.data(), static_cast<int>(path_utf8.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring wpath(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path_utf8.data(), static_cast<int>(path_utf8.size()), wpath.data(), n);
+    HANDLE h = CreateFileW(wpath.c_str(), FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool ok = GetFileInformationByHandle(h, &info) != FALSE;
+    CloseHandle(h);
+    if (!ok) return {};
+    const std::uint64_t fidx = (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32U) | info.nFileIndexLow;
+    const std::uint64_t fsz  = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32U) | info.nFileSizeLow;
+    const std::uint64_t mt   = (static_cast<std::uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32U) | info.ftLastWriteTime.dwLowDateTime;
+    return lower + "|" + std::to_string(info.dwVolumeSerialNumber) + "|" +
+           std::to_string(fidx) + "|" + std::to_string(fsz) + "|" + std::to_string(mt);
+}
+
 void ProcessIdentityResolver::record_from_eid1(const SysmonEvent& ev) {
     if (ev.process_id == 0) return;
     const std::uint64_t ct = query_live_creation_time_ft(ev.process_id);
     std::string sha = extract_sha256_from_hashes(ev.hashes);
     bool is_signed = false, sig_valid = false, trusted_pub = false;
-    const std::string key_path = to_lower_ascii(ev.image);
+    const std::string key_path = make_file_id_cache_key(ev.image);
     {
         std::lock_guard<std::mutex> lock(mu_);
         const auto hit = path_trust_cache_.find(key_path);
@@ -540,9 +562,9 @@ ProcessIdentityResolver::CachedIdentity ProcessIdentityResolver::resolve(
 
     // Resolve offline Authenticode trust for image paths not yet cached (eliminates 99% trust=UNKNOWN).
     if (!res.image_path.empty() && res.trust_status == TrustStatus::Unknown) {
-        const std::string key_path = to_lower_ascii(res.image_path);
+        const std::string key_path = make_file_id_cache_key(res.image_path);
         bool cached = false;
-        {
+        if (!key_path.empty()) {
             std::lock_guard<std::mutex> lock(mu_);
             const auto hit = path_trust_cache_.find(key_path);
             if (hit != path_trust_cache_.end()) {
@@ -553,9 +575,11 @@ ProcessIdentityResolver::CachedIdentity ProcessIdentityResolver::resolve(
         }
         if (!cached) {
             (void)verify_image_trust_offline(res.image_path, res.is_signed, res.signature_valid, res.trusted_publisher);
-            std::lock_guard<std::mutex> lock(mu_);
-            if (path_trust_cache_.size() > 4096) path_trust_cache_.clear();
-            path_trust_cache_[key_path] = std::make_tuple(res.is_signed, res.signature_valid, res.trusted_publisher, res.sha256_hex);
+            if (!key_path.empty()) {
+                std::lock_guard<std::mutex> lock(mu_);
+                if (path_trust_cache_.size() > 4096) path_trust_cache_.clear();
+                path_trust_cache_[key_path] = std::make_tuple(res.is_signed, res.signature_valid, res.trusted_publisher, res.sha256_hex);
+            }
         }
         if (res.trusted_publisher) res.trust_status = TrustStatus::TrustedPublisher;
         else if (res.signature_valid) res.trust_status = TrustStatus::SignatureValid;
