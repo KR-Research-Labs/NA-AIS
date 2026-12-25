@@ -319,8 +319,8 @@ std::uint64_t current_working_set_kb() noexcept {
     return 0;
 }
 
-bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
-                                    std::span<const std::uint8_t> key) noexcept {
+std::string build_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
+                                         std::span<const std::uint8_t> key) noexcept {
     const std::string body = std::to_string(rec.sequence) + "|" +
                              std::to_string(rec.timestamp_unix_ms) + "|" +
                              rec.event_type + "|" + rec.record_hash_hex;
@@ -329,10 +329,16 @@ bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
             key,
             std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()),
             mac)) {
-        return false;
+        return {};
     }
-    const std::string envelope = body + "|" + sentinel::crypto::to_hex(mac) + "\n";
+    return body + "|" + sentinel::crypto::to_hex(mac);
+}
 
+bool send_raw_envelope_wait_ack(const std::string& envelope_no_nl,
+                                std::uint64_t seq,
+                                std::span<const std::uint8_t> key) noexcept {
+    if (envelope_no_nl.empty()) return false;
+    const std::string envelope = envelope_no_nl + "\n";
     HANDLE pipe = CreateFileW(
         L"\\\\.\\pipe\\NaAisCollector",
         GENERIC_READ | GENERIC_WRITE,
@@ -350,7 +356,6 @@ bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
         CloseHandle(pipe);
         return false;
     }
-    // Wait for authenticated durable commit ACK from NaAisCollector!
     char ack_buf[512]{};
     DWORD ack_read = 0;
     const BOOL rok = ReadFile(pipe, ack_buf, sizeof(ack_buf) - 1, &ack_read, nullptr);
@@ -360,7 +365,7 @@ bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
     }
     std::string ack_line(ack_buf, ack_read);
     while (!ack_line.empty() && (ack_line.back() == '\n' || ack_line.back() == '\r')) ack_line.pop_back();
-    const std::string expected_body = "ACK|" + std::to_string(rec.sequence) + "|OK";
+    const std::string expected_body = "ACK|" + std::to_string(seq) + "|OK";
     sentinel::Sha256Digest expected_mac{};
     if (!sentinel::crypto::hmac_sha256(
             key,
@@ -369,6 +374,118 @@ bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
         return false;
     }
     return ack_line == (expected_body + "|" + sentinel::crypto::to_hex(expected_mac));
+}
+
+bool append_outbox_durable(const std::filesystem::path& outbox_path,
+                           const std::string& envelope_no_nl,
+                           std::size_t max_entries = 4096) noexcept {
+    try {
+        std::vector<std::string> lines;
+        std::error_code ec;
+        if (std::filesystem::exists(outbox_path, ec)) {
+            std::ifstream in(outbox_path, std::ios::binary);
+            std::string ln;
+            while (std::getline(in, ln)) {
+                while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+                if (!ln.empty()) lines.push_back(std::move(ln));
+            }
+        }
+        if (lines.size() >= max_entries) {
+            return false; // Bounded backpressure: never fill disk!
+        }
+        lines.push_back(envelope_no_nl);
+        const auto tmp = std::filesystem::path(outbox_path.wstring() + L".tmp");
+        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        std::ostringstream oss;
+        for (const auto& l : lines) oss << l << "\n";
+        const std::string data = oss.str();
+        DWORD w = 0;
+        const BOOL wok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &w, nullptr);
+        const BOOL fok = wok ? FlushFileBuffers(h) : FALSE;
+        CloseHandle(h);
+        if (!wok || !fok || w != data.size()) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+        return MoveFileExW(tmp.c_str(), outbox_path.c_str(),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::size_t drain_collector_outbox(const std::filesystem::path& outbox_path,
+                                   std::span<const std::uint8_t> key,
+                                   std::size_t max_per_tick = 16) noexcept {
+    try {
+        std::error_code ec;
+        if (!std::filesystem::exists(outbox_path, ec)) return 0;
+        std::vector<std::string> lines;
+        {
+            std::ifstream in(outbox_path, std::ios::binary);
+            std::string ln;
+            while (std::getline(in, ln)) {
+                while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+                if (!ln.empty()) lines.push_back(std::move(ln));
+            }
+        }
+        if (lines.empty()) {
+            std::filesystem::remove(outbox_path, ec);
+            return 0;
+        }
+        std::size_t drained = 0;
+        std::size_t idx = 0;
+        while (idx < lines.size() && drained < max_per_tick) {
+            const auto bar = lines[idx].find('|');
+            if (bar == std::string::npos) { ++idx; continue; }
+            std::uint64_t seq = 0;
+            try { seq = std::stoull(lines[idx].substr(0, bar)); } catch (...) { ++idx; continue; }
+            if (!send_raw_envelope_wait_ack(lines[idx], seq, key)) {
+                break; // Collector still unavailable; keep remaining entries durably!
+            }
+            ++idx;
+            ++drained;
+        }
+        if (idx >= lines.size()) {
+            std::filesystem::remove(outbox_path, ec);
+        } else if (idx > 0) {
+            const auto tmp = std::filesystem::path(outbox_path.wstring() + L".tmp");
+            HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                std::ostringstream oss;
+                for (std::size_t i = idx; i < lines.size(); ++i) oss << lines[i] << "\n";
+                const std::string data = oss.str();
+                DWORD w = 0;
+                const BOOL wok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &w, nullptr);
+                const BOOL fok = wok ? FlushFileBuffers(h) : FALSE;
+                CloseHandle(h);
+                if (wok && fok && w == data.size()) {
+                    (void)MoveFileExW(tmp.c_str(), outbox_path.c_str(),
+                                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+                }
+            }
+        }
+        return drained;
+    } catch (...) {
+        return 0;
+    }
+}
+
+bool forward_authenticated_envelope(const sentinel::forensics::VaultRecord& rec,
+                                    std::span<const std::uint8_t> key,
+                                    const std::filesystem::path& outbox_path = {}) noexcept {
+    const std::string env = build_authenticated_envelope(rec, key);
+    if (env.empty()) return false;
+    if (send_raw_envelope_wait_ack(env, rec.sequence, key)) {
+        return true;
+    }
+    if (!outbox_path.empty()) {
+        (void)append_outbox_durable(outbox_path, env);
+    }
+    return false;
 }
 
 } // namespace
@@ -1129,7 +1246,9 @@ int main(int argc, char* argv[]) {
                 }
                 const auto rec = vault.append(ev.timestamp_unix_ms, sentinel::to_string(assessment.kind), payload.str(), ev.received_unix_ms);
                 if (rec.sequence > 0) {
-                    if (forward_authenticated_envelope(rec, key_mgr.active_key())) {
+                    const auto outbox_path = runtime_dir / "collector_outbox.tsv";
+                    (void)drain_collector_outbox(outbox_path, key_mgr.active_key());
+                    if (forward_authenticated_envelope(rec, key_mgr.active_key(), outbox_path)) {
                         collector_online = true;
                         last_collector_ok_ms = static_cast<std::uint64_t>(GetTickCount64());
                     }
@@ -1154,7 +1273,9 @@ int main(int argc, char* argv[]) {
                         ";conns=" + std::to_string(snap.connections.size()) +
                         ";devices=" + std::to_string(snap.devices.size()));
                 if (rec.sequence > 0) {
-                    if (forward_authenticated_envelope(rec, key_mgr.active_key())) {
+                    const auto outbox_path = runtime_dir / "collector_outbox.tsv";
+                    (void)drain_collector_outbox(outbox_path, key_mgr.active_key());
+                    if (forward_authenticated_envelope(rec, key_mgr.active_key(), outbox_path)) {
                         collector_online = true;
                         last_collector_ok_ms = static_cast<std::uint64_t>(GetTickCount64());
                     }

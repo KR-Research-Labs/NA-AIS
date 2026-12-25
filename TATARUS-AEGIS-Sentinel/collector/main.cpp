@@ -155,9 +155,11 @@ int run_collector_loop() {
     sentinel::forensics::EvidenceVault collector_vault(key);
     const auto seq_path = g_out_dir / "collector_seq.state";
     std::uint64_t last_seq = 0;
+    std::string last_envelope_hash;
     if (std::filesystem::exists(seq_path)) {
         std::ifstream sin(seq_path);
         sin >> last_seq;
+        sin >> last_envelope_hash;
     }
 
     std::uint64_t accepted = 0;
@@ -238,7 +240,7 @@ int run_collector_loop() {
                             GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
                         if (sh != INVALID_HANDLE_VALUE) {
-                            const std::string sdata = std::to_string(candidate_seq) + "\n";
+                            const std::string sdata = std::to_string(candidate_seq) + " " + rec.record_hash_hex + "\n";
                             DWORD sw = 0;
                             const BOOL wok = WriteFile(sh, sdata.data(), static_cast<DWORD>(sdata.size()), &sw, nullptr);
                             const BOOL fok = wok ? FlushFileBuffers(sh) : FALSE;
@@ -254,6 +256,7 @@ int run_collector_loop() {
                     if (log_ok && seq_ok) {
                         // Transactional commit: advance last_seq ONLY after durable log + cursor flush!
                         last_seq = candidate_seq;
+                        last_envelope_hash = rec.record_hash_hex;
                         ++accepted;
                         if (gap_detected) {
                             std::ofstream rout(rej_path, std::ios::app);
@@ -273,6 +276,32 @@ int run_collector_loop() {
                     DWORD aw = 0;
                     WriteFile(pipe, ack.data(), static_cast<DWORD>(ack.size()), &aw, nullptr);
                     FlushFileBuffers(pipe);
+                } else if (reason == "REPLAY_OR_SEQUENCE_REGRESSION" && last_seq > 0) {
+                    // Idempotent retransmission check: if sender retried last committed seq with identical HMAC,
+                    // re-ACK without duplicating the record in the collector vault!
+                    std::uint64_t re_seq = 0;
+                    bool re_gap = false;
+                    std::string re_reason;
+                    if (verify_envelope(envelope, key, last_seq - 1, re_seq, re_gap, re_reason) && re_seq == last_seq) {
+                        const std::string abody = "ACK|" + std::to_string(last_seq) + "|OK";
+                        sentinel::Sha256Digest amac{};
+                        (void)sentinel::crypto::hmac_sha256(
+                            key,
+                            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(abody.data()), abody.size()),
+                            amac);
+                        const std::string ack = abody + "|" + sentinel::crypto::to_hex(amac) + "\n";
+                        DWORD aw = 0;
+                        WriteFile(pipe, ack.data(), static_cast<DWORD>(ack.size()), &aw, nullptr);
+                        FlushFileBuffers(pipe);
+                    } else {
+                        ++rejected;
+                        std::ofstream rout(rej_path, std::ios::app);
+                        rout << sentinel::clock::now_unix_ms() << "|" << reason << "|" << envelope << "\n";
+                        const std::string nack = "ERR|0|" + reason + "\n";
+                        DWORD nw = 0;
+                        WriteFile(pipe, nack.data(), static_cast<DWORD>(nack.size()), &nw, nullptr);
+                        FlushFileBuffers(pipe);
+                    }
                 } else {
                     ++rejected;
                     std::ofstream rout(rej_path, std::ios::app);
