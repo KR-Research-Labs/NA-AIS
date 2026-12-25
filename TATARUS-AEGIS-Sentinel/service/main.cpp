@@ -33,6 +33,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -737,7 +738,7 @@ int main(int argc, char* argv[]) {
                     note_out = "Prozess-Identität unvollständig (creation_time_ft=0) — Prozess nicht angetastet";
                     return false;
                 }
-                HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME, FALSE, r.pid);
+                HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid);
                 if (!hProc) {
                     note_out = "Prozess nicht mehr aktiv oder Zugriff verweigert (Win32=" + std::to_string(GetLastError()) + ")";
                     return true;
@@ -758,28 +759,28 @@ int main(int argc, char* argv[]) {
                         WideCharToMultiByte(CP_UTF8, 0, wpath, static_cast<int>(wlen), live_path.data(), n, nullptr, nullptr);
                     }
                 }
+                CloseHandle(hProc);
                 const bool ct_ok = (live_ct == r.creation_time_ft);
                 const bool path_ok = sentinel::policy::UiAllowlist::normalize_path(live_path) ==
                                      sentinel::policy::UiAllowlist::normalize_path(r.path);
                 if (!ct_ok || !path_ok) {
-                    CloseHandle(hProc);
                     note_out = "PROCESS_IDENTITY_MISMATCH_ABORT: PID-Reuse oder Pfadabweichung erkannt";
                     return false;
                 }
-                // Suspend directly on the verified handle (zero TOCTOU between verify and action).
-                using NtSuspendFn = LONG(NTAPI*)(HANDLE);
-                HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-                auto fn = ntdll ? reinterpret_cast<NtSuspendFn>(GetProcAddress(ntdll, "NtSuspendProcess")) : nullptr;
-                if (fn) {
-                    const LONG status = fn(hProc);
-                    if (status == 0) {
-                        note_out = "Prozess auf verifiziertem Handle suspendiert";
-                    } else {
-                        note_out = "NtSuspendProcess status=" + std::to_string(status);
-                    }
+                // Route suspension through EnforcementEngine so the crash-safe HMAC recovery ledger
+                // (suspended_ledger.tsv) is ALWAYS persisted before suspend for NaAisWatchdog!
+                sentinel::ProcessIdentity verified_id{};
+                verified_id.pid = r.pid;
+                verified_id.creation_time_ft = live_ct;
+                verified_id.image_path = live_path;
+                verified_id.sha256_hex = r.sha256_hex;
+                const auto sres = enforcer.suspend_process(verified_id, r.process_name);
+                if (sres.outcome == sentinel::EnforcementOutcome::Succeeded) {
+                    note_out = "Prozess über EnforcementEngine + Recovery-Ledger suspendiert";
+                    return true;
                 }
-                CloseHandle(hProc);
-                return true;
+                note_out = sres.detail.empty() ? "Suspend abgebrochen/verweigert" : sres.detail;
+                return false;
             };
 
             if (req.action == sentinel::ipc::ControlAction::Quarantine ||
@@ -822,6 +823,31 @@ int main(int argc, char* argv[]) {
         });
         control_pipe.start();
 
+        // Bounded cache for service-side SHA-256 enrichment when sensor events omit file hash
+        struct HashCacheEntry { std::uint64_t size = 0; std::uint64_t mtime = 0; std::string sha256; };
+        std::unordered_map<std::string, HashCacheEntry> sha_cache;
+        auto resolve_sha256_cached = [&](const std::string& raw_path) -> std::string {
+            if (raw_path.empty()) return {};
+            const std::string key = sentinel::policy::UiAllowlist::normalize_path(raw_path);
+            std::error_code ec;
+            const std::filesystem::path p(raw_path);
+            if (!std::filesystem::exists(p, ec) || ec || !std::filesystem::is_regular_file(p, ec) || ec) return {};
+            const auto sz = static_cast<std::uint64_t>(std::filesystem::file_size(p, ec));
+            if (ec) return {};
+            const auto wt = std::filesystem::last_write_time(p, ec);
+            const auto mtime = ec ? 0ULL : static_cast<std::uint64_t>(wt.time_since_epoch().count());
+            if (const auto it = sha_cache.find(key); it != sha_cache.end() &&
+                it->second.size == sz && it->second.mtime == mtime && !it->second.sha256.empty()) {
+                return it->second.sha256;
+            }
+            sentinel::Sha256Digest dig{};
+            if (!sentinel::crypto::sha256_file(p, dig)) return {};
+            const std::string hex = sentinel::crypto::to_hex(dig);
+            if (sha_cache.size() >= 512) sha_cache.clear();
+            sha_cache[key] = HashCacheEntry{sz, mtime, hex};
+            return hex;
+        };
+
         while (active_flag.load() && g_running.load()) {
             if (std::filesystem::exists(stop_file)) {
                 std::filesystem::remove(stop_file);
@@ -841,6 +867,11 @@ int main(int argc, char* argv[]) {
             constexpr std::size_t kMaxSdkObsPerTick = 4; // Keep live Protect loop deterministic & low-latency
             while (bus.pop(ev, 0)) {
                 processed_any = true;
+                // Enrich missing SHA-256 on service side (cached by path+size+mtime) so UI & allowlist
+                // operate on verified file identity without weakening Fail-Closed checks.
+                if (ev.sha256_hex.empty() && !ev.image_path.empty()) {
+                    ev.sha256_hex = resolve_sha256_cached(ev.image_path);
+                }
                 // Wire live Sysmon EID 8 / non-routine EID 10 into WindowsSensorSuite's RWX delta
                 // correlator with source PID/name and target creation_time_ft (prevents PID reuse).
                 if (ev.target_pid != 0 &&
