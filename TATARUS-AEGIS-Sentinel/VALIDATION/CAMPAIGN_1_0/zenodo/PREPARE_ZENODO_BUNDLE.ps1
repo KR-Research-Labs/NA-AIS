@@ -1,6 +1,6 @@
 param(
     [string]$CampaignDir = "H:\AI_Secure\TATARUS-AEGIS-Sentinel\VALIDATION\CAMPAIGN_1_0",
-    [string]$OutZip = "H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.0-Zenodo-Dataset.zip"
+    [string]$OutZip = "H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.1-Zenodo-Dataset.zip"
 )
 
 $ErrorActionPreference = "Stop"

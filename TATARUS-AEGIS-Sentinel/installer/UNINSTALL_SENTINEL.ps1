@@ -9,10 +9,10 @@ if (-not $isAdmin) {
     throw "Bitte in einer als Administrator gestarteten PowerShell ausfuehren."
 }
 
-$msiPath = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.0-x64.msi'
+$msiPath = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\NA-AIS-1.6.1-x64.msi'
 $logPath = 'H:\AI_Secure\TATARUS-AEGIS-Sentinel\release\msi_uninstall.log'
 
-Write-Host "[1/2] Deinstalliere NA-AIS 1.6.0..."
+Write-Host "[1/2] Deinstalliere NA-AIS 1.6.1..."
 $proc = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msiPath`"", '/qn', '/L*v', "`"$logPath`"") -Wait -PassThru
 Write-Host "msiexec exit=$($proc.ExitCode)"
 
