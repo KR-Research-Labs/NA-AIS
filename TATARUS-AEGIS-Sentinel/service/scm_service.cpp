@@ -17,11 +17,15 @@ SERVICE_STATUS g_status{};
 std::atomic<bool>* g_running_flag = nullptr;
 std::function<int(std::atomic<bool>&)> g_worker;
 
-void set_status(DWORD state, DWORD exit_code = NO_ERROR, DWORD wait_hint_ms = 0) noexcept {
+void set_status(DWORD state,
+                DWORD exit_code = NO_ERROR,
+                DWORD wait_hint_ms = 0,
+                DWORD service_specific_exit_code = 0) noexcept {
     if (!g_status_handle) return;
     g_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     g_status.dwCurrentState = state;
     g_status.dwWin32ExitCode = exit_code;
+    g_status.dwServiceSpecificExitCode = service_specific_exit_code;
     g_status.dwWaitHint = wait_hint_ms;
     g_status.dwControlsAccepted = (state == SERVICE_RUNNING)
         ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN)
@@ -53,7 +57,10 @@ void WINAPI scm_service_main(DWORD, LPWSTR*) {
     }
 
     g_running_flag = nullptr;
-    set_status(SERVICE_STOPPED, rc == 0 ? NO_ERROR : ERROR_SERVICE_SPECIFIC_ERROR);
+    set_status(SERVICE_STOPPED,
+               rc == 0 ? NO_ERROR : ERROR_SERVICE_SPECIFIC_ERROR,
+               0,
+               rc == 0 ? 0 : static_cast<DWORD>(rc));
 }
 
 } // namespace

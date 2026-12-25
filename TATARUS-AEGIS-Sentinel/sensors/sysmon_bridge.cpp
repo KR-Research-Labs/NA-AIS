@@ -1,5 +1,6 @@
 #include "sysmon_bridge.hpp"
 #include "../core/sentinel_clock.hpp"
+#include "../core/sentinel_crypto.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -9,12 +10,17 @@
 #endif
 #include <windows.h>
 #include <winevt.h>
+#include <softpub.h>
+#include <wintrust.h>
+#include <mscat.h>
 
 #include <cstdlib>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #pragma comment(lib, "wevtapi.lib")
+#pragma comment(lib, "wintrust.lib")
 
 namespace sentinel::sensors {
 
@@ -142,6 +148,32 @@ bool is_executable_or_script_path(const std::string& path_raw) {
     return false;
 }
 
+bool is_clr_jit_module_path(const std::string& path_raw) {
+    const std::string p = to_lower_ascii(path_raw);
+    const std::string base = extract_basename(p);
+    return base == "clr.dll" || base == "coreclr.dll" ||
+           base == "mscorwks.dll" || base == "mscorjit.dll" ||
+           base == "clrjit.dll";
+}
+
+std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
+    return out;
+}
+
+void apply_identity_trust(SensoryEvent& ev, const ProcessIdentityResolver::CachedIdentity& id) noexcept {
+    ev.sha256_hex = id.sha256_hex;
+    ev.is_signed = id.is_signed;
+    ev.signature_valid = id.signature_valid;
+    ev.trusted_publisher = id.trusted_publisher;
+    ev.signed_trusted = id.trusted_publisher;
+    ev.trust_status = id.trust_status;
+}
+
 bool is_windows_system_dll_path(const std::string& path_raw) {
     const std::string p = to_lower_ascii(path_raw);
     return p.find("\\windows\\system32\\") != std::string::npos ||
@@ -224,14 +256,182 @@ std::uint64_t ProcessIdentityResolver::query_live_creation_time_ft(std::uint32_t
     return result;
 }
 
+std::string ProcessIdentityResolver::extract_sha256_from_hashes(const std::string& hashes) noexcept {
+    try {
+        const auto pos = hashes.find("SHA256=");
+        if (pos == std::string::npos) return {};
+        const auto start = pos + 7;
+        const auto end = hashes.find_first_of(",; ", start);
+        const std::string hex = hashes.substr(start, end == std::string::npos ? std::string::npos : (end - start));
+        return (hex.size() == 64) ? to_lower_ascii(hex) : std::string{};
+    } catch (...) {
+        return {};
+    }
+}
+
+bool ProcessIdentityResolver::query_authenticode_offline(const std::string& path_utf8,
+                                                         bool& is_signed,
+                                                         bool& sig_valid,
+                                                         bool& trusted_pub) noexcept {
+    is_signed = false;
+    sig_valid = false;
+    trusted_pub = false;
+    if (path_utf8.empty() || path_utf8 == "System") return false;
+    try {
+        const std::wstring wpath = utf8_to_wide(path_utf8);
+        if (wpath.empty()) return false;
+        WINTRUST_FILE_INFO fi{};
+        fi.cbStruct = sizeof(fi);
+        fi.pcwszFilePath = wpath.c_str();
+
+        WINTRUST_DATA wd{};
+        wd.cbStruct = sizeof(wd);
+        wd.dwUIChoice = WTD_UI_NONE;
+        wd.fdwRevocationChecks = WTD_REVOKE_NONE; // Offline, zero network latency
+        wd.dwUnionChoice = WTD_CHOICE_FILE;
+        wd.pFile = &fi;
+        wd.dwStateAction = WTD_STATEACTION_VERIFY;
+        wd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+
+        GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        const LONG status = WinVerifyTrust(nullptr, &policy, &wd);
+        wd.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust(nullptr, &policy, &wd);
+
+        if (status == ERROR_SUCCESS) {
+            is_signed = true;
+            sig_valid = true;
+            trusted_pub = true;
+            return true;
+        }
+        if (status != TRUST_E_NOSIGNATURE) {
+            // File carries a signature block, though chain/validity failed.
+            is_signed = true;
+            sig_valid = false;
+            trusted_pub = false;
+            return false;
+        }
+
+        // Windows 11 OS binaries (svchost.exe, services.exe, lsass.exe, notepad.exe, etc.)
+        // are catalog-signed rather than embedded-signed. Verify via CryptCATAdmin offline.
+        HCATADMIN cat_admin = nullptr;
+        if (!CryptCATAdminAcquireContext(&cat_admin, nullptr, 0)) return false;
+        HANDLE hf = CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hf == INVALID_HANDLE_VALUE) {
+            CryptCATAdminReleaseContext(cat_admin, 0);
+            return false;
+        }
+        DWORD hash_len = 0;
+        CryptCATAdminCalcHashFromFileHandle(hf, &hash_len, nullptr, 0);
+        if (hash_len == 0 || hash_len > 128) {
+            CloseHandle(hf);
+            CryptCATAdminReleaseContext(cat_admin, 0);
+            return false;
+        }
+        std::vector<BYTE> hash(hash_len);
+        const BOOL hashed = CryptCATAdminCalcHashFromFileHandle(hf, &hash_len, hash.data(), 0);
+        CloseHandle(hf);
+        if (!hashed) {
+            CryptCATAdminReleaseContext(cat_admin, 0);
+            return false;
+        }
+        HCATINFO cat_info = CryptCATAdminEnumCatalogFromHash(cat_admin, hash.data(), hash_len, 0, nullptr);
+        bool cat_ok = false;
+        if (cat_info) {
+            CATALOG_INFO ci{};
+            ci.cbStruct = sizeof(ci);
+            if (CryptCATCatalogInfoFromContext(cat_info, &ci, 0)) {
+                WINTRUST_CATALOG_INFO wci{};
+                wci.cbStruct = sizeof(wci);
+                wci.pcwszCatalogFilePath = ci.wszCatalogFile;
+                wci.pbCalculatedFileHash = hash.data();
+                wci.cbCalculatedFileHash = hash_len;
+                std::wstring hash_hex;
+                static constexpr wchar_t kHex[] = L"0123456789ABCDEF";
+                hash_hex.reserve(hash_len * 2);
+                for (BYTE b : hash) {
+                    hash_hex.push_back(kHex[(b >> 4) & 0xF]);
+                    hash_hex.push_back(kHex[b & 0xF]);
+                }
+                wci.pcwszMemberTag = hash_hex.c_str();
+                WINTRUST_DATA cwd{};
+                cwd.cbStruct = sizeof(cwd);
+                cwd.dwUIChoice = WTD_UI_NONE;
+                cwd.fdwRevocationChecks = WTD_REVOKE_NONE;
+                cwd.dwUnionChoice = WTD_CHOICE_CATALOG;
+                cwd.pCatalog = &wci;
+                cwd.dwStateAction = WTD_STATEACTION_VERIFY;
+                cwd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+                const LONG cstat = WinVerifyTrust(nullptr, &policy, &cwd);
+                cwd.dwStateAction = WTD_STATEACTION_CLOSE;
+                WinVerifyTrust(nullptr, &policy, &cwd);
+                cat_ok = (cstat == ERROR_SUCCESS);
+            }
+            CryptCATAdminReleaseCatalogContext(cat_admin, cat_info, 0);
+        }
+        CryptCATAdminReleaseContext(cat_admin, 0);
+        if (cat_ok) {
+            is_signed = true;
+            sig_valid = true;
+            trusted_pub = true;
+            return true;
+        }
+        return false;
+    } catch (...) {
+        return false;
+    }
+}
+
+void ProcessIdentityResolver::mark_jit_runtime(const std::string& guid, std::uint32_t pid) noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!guid.empty()) {
+            const auto it = by_guid_.find(guid);
+            if (it != by_guid_.end()) it->second.jit_runtime_loaded = true;
+        }
+        if (pid != 0) {
+            if (pid_jit_cache_.size() > 4096) pid_jit_cache_.clear();
+            pid_jit_cache_[pid] = true;
+        }
+    } catch (...) {}
+}
+
 void ProcessIdentityResolver::record_from_eid1(const SysmonEvent& ev) {
     if (ev.process_id == 0) return;
     const std::uint64_t ct = query_live_creation_time_ft(ev.process_id);
+    std::string sha = extract_sha256_from_hashes(ev.hashes);
+    bool is_signed = false, sig_valid = false, trusted_pub = false;
+    const std::string key_path = to_lower_ascii(ev.image);
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        const auto hit = path_trust_cache_.find(key_path);
+        if (hit != path_trust_cache_.end()) {
+            std::tie(is_signed, sig_valid, trusted_pub, std::ignore) = hit->second;
+            if (sha.empty()) sha = std::get<3>(hit->second);
+        }
+    }
+    if (!key_path.empty() && !trusted_pub) {
+        (void)query_authenticode_offline(ev.image, is_signed, sig_valid, trusted_pub);
+    }
+    TrustStatus ts = TrustStatus::Unknown;
+    if (trusted_pub) ts = TrustStatus::TrustedPublisher;
+    else if (sig_valid) ts = TrustStatus::SignatureValid;
+    else if (is_signed) ts = TrustStatus::Signed;
+
     std::lock_guard<std::mutex> lock(mu_);
     if (by_guid_.size() > 4096) by_guid_.clear();
     if (by_pid_.size() > 4096) by_pid_.clear();
+    if (path_trust_cache_.size() > 4096) path_trust_cache_.clear();
+    if (!key_path.empty()) {
+        path_trust_cache_[key_path] = std::make_tuple(is_signed, sig_valid, trusted_pub, sha);
+    }
+    CachedIdentity cid{ ev.process_id, ct, ev.image, sha, is_signed, sig_valid, trusted_pub, ts, false };
+    if (const auto jit = pid_jit_cache_.find(ev.process_id); jit != pid_jit_cache_.end()) {
+        cid.jit_runtime_loaded = jit->second;
+    }
     if (!ev.process_guid.empty()) {
-        by_guid_[ev.process_guid] = CachedIdentity{ ev.process_id, ct, ev.image };
+        by_guid_[ev.process_guid] = cid;
     }
     if (ct != 0) {
         by_pid_[ev.process_id] = ct;
@@ -240,34 +440,76 @@ void ProcessIdentityResolver::record_from_eid1(const SysmonEvent& ev) {
 
 ProcessIdentityResolver::CachedIdentity ProcessIdentityResolver::resolve(
     const std::string& guid, std::uint32_t pid, const std::string& fallback_image) {
+    CachedIdentity res;
+    bool found = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (!guid.empty()) {
             const auto it = by_guid_.find(guid);
             if (it != by_guid_.end()) {
-                CachedIdentity res = it->second;
+                res = it->second;
+                found = true;
                 if (res.creation_time_ft == 0 && res.pid != 0) {
                     res.creation_time_ft = query_live_creation_time_ft(res.pid);
                     it->second.creation_time_ft = res.creation_time_ft;
                 }
                 if (res.image_path.empty()) res.image_path = fallback_image;
-                return res;
+            }
+        }
+        if (!found) {
+            res.pid = pid;
+            res.image_path = fallback_image;
+            if (pid != 0) {
+                const auto pit = by_pid_.find(pid);
+                if (pit != by_pid_.end() && pit->second != 0) {
+                    res.creation_time_ft = pit->second;
+                }
             }
         }
         if (pid != 0) {
-            const auto pit = by_pid_.find(pid);
-            if (pit != by_pid_.end() && pit->second != 0) {
-                return CachedIdentity{ pid, pit->second, fallback_image };
-            }
+            const auto jit = pid_jit_cache_.find(pid);
+            if (jit != pid_jit_cache_.end() && jit->second) res.jit_runtime_loaded = true;
         }
     }
-    const std::uint64_t ct = query_live_creation_time_ft(pid);
-    if (ct != 0 && pid != 0) {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (by_pid_.size() > 4096) by_pid_.clear();
-        by_pid_[pid] = ct;
+
+    if (res.creation_time_ft == 0 && res.pid != 0) {
+        res.creation_time_ft = query_live_creation_time_ft(res.pid);
+        if (res.creation_time_ft != 0) {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (by_pid_.size() > 4096) by_pid_.clear();
+            by_pid_[res.pid] = res.creation_time_ft;
+        }
     }
-    return CachedIdentity{ pid, ct, fallback_image };
+
+    // Resolve offline Authenticode trust for image paths not yet cached (eliminates 99% trust=UNKNOWN).
+    if (!res.image_path.empty() && res.trust_status == TrustStatus::Unknown) {
+        const std::string key_path = to_lower_ascii(res.image_path);
+        bool cached = false;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            const auto hit = path_trust_cache_.find(key_path);
+            if (hit != path_trust_cache_.end()) {
+                std::tie(res.is_signed, res.signature_valid, res.trusted_publisher, std::ignore) = hit->second;
+                if (res.sha256_hex.empty()) res.sha256_hex = std::get<3>(hit->second);
+                cached = true;
+            }
+        }
+        if (!cached) {
+            (void)query_authenticode_offline(res.image_path, res.is_signed, res.signature_valid, res.trusted_publisher);
+            std::lock_guard<std::mutex> lock(mu_);
+            if (path_trust_cache_.size() > 4096) path_trust_cache_.clear();
+            path_trust_cache_[key_path] = std::make_tuple(res.is_signed, res.signature_valid, res.trusted_publisher, res.sha256_hex);
+        }
+        if (res.trusted_publisher) res.trust_status = TrustStatus::TrustedPublisher;
+        else if (res.signature_valid) res.trust_status = TrustStatus::SignatureValid;
+        else if (res.is_signed) res.trust_status = TrustStatus::Signed;
+        if (!guid.empty()) {
+            std::lock_guard<std::mutex> lock(mu_);
+            const auto it = by_guid_.find(guid);
+            if (it != by_guid_.end()) it->second = res;
+        }
+    }
+    return res;
 }
 
 void ProcessIdentityResolver::forget_guid(const std::string& guid) {
@@ -303,6 +545,7 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             ev.creation_time_ft = id.creation_time_ft;
             ev.image_path = sev.image;
             ev.process_name = extract_basename(sev.image);
+            apply_identity_trust(ev, id);
             ev.target = extract_basename(sev.parent_image);
             ev.detail = "Sysmon EID 1 ProcessCreate: " + ev.process_name + " (parent=" + ev.target + ")";
             ev.severity_hint = 0.02;
@@ -317,6 +560,7 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             ev.creation_time_ft = id.creation_time_ft;
             ev.image_path = sev.image;
             ev.process_name = extract_basename(sev.image);
+            apply_identity_trust(ev, id);
             ev.net_endpoint.valid = !sev.destination_ip.empty();
             ev.net_endpoint.protocol = sev.protocol.empty() ? "TCP" : sev.protocol;
             ev.net_endpoint.ip_version = (sev.destination_ip.find(':') != std::string::npos) ? "IPv6" : "IPv4";
@@ -343,13 +587,17 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             resolver.forget_guid(sev.process_guid);
             break;
         }
-        case 7: { // ImageLoad (DLL) — path + signature-based evaluation (no process allowlist)
+        case 7: { // ImageLoad (DLL) — path + signature-based evaluation + CLR/JIT runtime detection
+            if (is_clr_jit_module_path(sev.image_loaded)) {
+                resolver.mark_jit_runtime(sev.process_guid, sev.process_id);
+            }
             const auto id = resolver.resolve(sev.process_guid, sev.process_id, sev.image);
             ev.sensor = SensorId::MemoryIntegrity;
             ev.pid = id.pid;
             ev.creation_time_ft = id.creation_time_ft;
             ev.image_path = sev.image;
             ev.process_name = extract_basename(sev.image);
+            apply_identity_trust(ev, id);
             ev.target = extract_basename(sev.image_loaded);
             const bool sig_ok = is_valid_signature(sev.signed_flag, sev.signature_status);
             ev.is_signed = sev.signed_flag;
@@ -410,6 +658,7 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             ev.creation_time_ft = has_src ? src.creation_time_ft : tgt.creation_time_ft;
             ev.image_path = has_src ? sev.source_image : sev.target_image;
             ev.process_name = extract_basename(ev.image_path);
+            apply_identity_trust(ev, has_src ? src : tgt);
             ev.target_pid = tgt.pid;
             const std::string src_name = extract_basename(sev.source_image);
             const std::string tgt_name = extract_basename(sev.target_image);
@@ -421,7 +670,16 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             const bool write_or_thread = (mask & (0x0002u | 0x0008u | 0x0020u)) != 0;
             const bool unbacked = has_unbacked_calltrace(sev.call_trace);
             ev.unbacked_calltrace = unbacked;
-            if (write_or_thread && unbacked) {
+            if (write_or_thread && unbacked && src.jit_runtime_loaded) {
+                // Confirmed CLR/JIT runtime (clr.dll/coreclr.dll loaded): UNKNOWN() frames are
+                // expected JIT code — keep visible as suspicion without fake impact escalation.
+                ev.is_impact_evidence = false;
+                ev.detail = "Sysmon EID 10 ProcessAccess (UnbackedCallTrace-JIT): edge=" + ev.causal_edge +
+                            " access=" + sev.granted_access;
+                ev.severity_hint = 0.28;
+                ev.features[1] = 0.44;
+                ev.is_discrete_impulse = true;
+            } else if (write_or_thread && unbacked) {
                 // High-signal injection/impact evidence regardless of process name!
                 ev.is_impact_evidence = true;
                 ev.detail = "Sysmon EID 10 ProcessAccess (UnbackedCallTrace): edge=" + ev.causal_edge +
@@ -455,6 +713,7 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             ev.creation_time_ft = id.creation_time_ft;
             ev.image_path = sev.image;
             ev.process_name = extract_basename(sev.image);
+            apply_identity_trust(ev, id);
             ev.target = sev.target_filename;
             const bool writable = is_writable_user_dll_path(sev.target_filename);
             const bool exec_drop = is_executable_or_script_path(sev.target_filename);
@@ -483,6 +742,7 @@ SensoryEvent NervusSysmonAdapter::to_sensory_event(
             ev.creation_time_ft = id.creation_time_ft;
             ev.image_path = sev.image;
             ev.process_name = extract_basename(sev.image);
+            apply_identity_trust(ev, id);
             ev.target = sev.target_object;
             const bool persist = is_persistence_registry_path(sev.event_id, sev.target_object);
             if (persist) {

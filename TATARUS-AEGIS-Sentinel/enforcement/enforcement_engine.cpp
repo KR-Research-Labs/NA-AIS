@@ -743,6 +743,21 @@ EnforcementResult EnforcementEngine::execute(PolicyAction authorized_action,
         return res;
     }
 
+    if (authorized_action == PolicyAction::ContainProcess ||
+        authorized_action == PolicyAction::Quarantine ||
+        authorized_action == PolicyAction::BlockNetwork) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!allow_auto_action_locked(clock::now_unix_ms())) {
+            res.executed_action = PolicyAction::Alert;
+            res.action_state = ActionState::Failed;
+            res.outcome = EnforcementOutcome::BlockedBySafetyGuard;
+            res.detail = "[CIRCUIT_BREAKER] Rate limit exceeded (>" +
+                         std::to_string(max_auto_actions_per_min_) +
+                         " destructive actions/min); fell back to Alert to prevent self-DoS";
+            return res;
+        }
+    }
+
     if (authorized_action == PolicyAction::ContainProcess) {
         return suspend_process(target_identity, process_name);
     }
@@ -795,6 +810,44 @@ std::size_t EnforcementEngine::quarantined_count() const noexcept {
 std::size_t EnforcementEngine::active_firewall_rules_count() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     return owned_firewall_rules_.size();
+}
+
+void EnforcementEngine::set_max_auto_actions_per_minute(std::size_t limit) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    max_auto_actions_per_min_ = (limit == 0) ? 1 : limit;
+}
+
+void EnforcementEngine::reset_circuit_breaker() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    recent_auto_action_ms_.clear();
+    circuit_breaker_tripped_ = false;
+}
+
+bool EnforcementEngine::circuit_breaker_tripped() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return circuit_breaker_tripped_;
+}
+
+std::uint64_t EnforcementEngine::circuit_breaker_trips() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return circuit_breaker_trips_;
+}
+
+bool EnforcementEngine::allow_auto_action_locked(std::uint64_t now_ms) noexcept {
+    constexpr std::uint64_t kWindowMs = 60000ULL;
+    while (!recent_auto_action_ms_.empty() &&
+           (now_ms >= recent_auto_action_ms_.front()) &&
+           (now_ms - recent_auto_action_ms_.front() > kWindowMs)) {
+        recent_auto_action_ms_.pop_front();
+    }
+    if (recent_auto_action_ms_.size() >= max_auto_actions_per_min_) {
+        circuit_breaker_tripped_ = true;
+        ++circuit_breaker_trips_;
+        return false;
+    }
+    recent_auto_action_ms_.push_back(now_ms);
+    circuit_breaker_tripped_ = false;
+    return true;
 }
 
 } // namespace sentinel::enforcement

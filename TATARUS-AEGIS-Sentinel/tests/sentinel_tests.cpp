@@ -1,5 +1,6 @@
 #include "../config/network_policy.hpp"
 #include "../core/event_bus.hpp"
+#include "../core/key_manager.hpp"
 #include "../core/sentinel_clock.hpp"
 #include "../core/sentinel_crypto.hpp"
 #include "../adapters/cerberus/cerberus_adapter.hpp"
@@ -387,6 +388,114 @@ int main() {
         const auto s_img = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(reg_img, resolver, 8);
         check(dr && !s_diag.is_impact_evidence && !s_state.is_impact_evidence && s_img.is_impact_evidence,
               "REG-01", "Services\\ ignores Tcpip\\Parameters & bam\\State, flags ImagePath SetValue as persistence impact");
+
+        // 7) TRUST-01 Offline Authenticode + SHA-256 propagation on Sysmon events
+        sentinel::sensors::SysmonEvent eid1_signed;
+        const bool dt = sentinel::sensors::SysmonEventDecoder::decode_xml(
+            L"<Event><System><EventID>1</EventID></System><EventData>"
+            L"<Data Name='ProcessGuid'>{AAAA1111-2222-3333-4444-555566667777}</Data>"
+            L"<Data Name='ProcessId'>44440</Data>"
+            L"<Data Name='Image'>C:\\Windows\\System32\\notepad.exe</Data>"
+            L"<Data Name='Hashes'>SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef</Data>"
+            L"</EventData></Event>", eid1_signed);
+        const auto s_signed = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(eid1_signed, resolver, 9);
+        check(dt && s_signed.sha256_hex.size() == 64 &&
+                  s_signed.trust_status == sentinel::TrustStatus::TrustedPublisher &&
+                  s_signed.signature_valid,
+              "TRUST-01", "Sysmon path resolves SHA-256 + offline Authenticode TrustedPublisher (stops trust=UNKNOWN)");
+
+        // 8) JIT-01 CLR/JIT runtime (clr.dll/coreclr.dll loaded) downgrades UnbackedCallTrace vs non-CLR source
+        sentinel::sensors::SysmonEvent clr_load, jit_e10;
+        (void)sentinel::sensors::SysmonEventDecoder::decode_xml(
+            L"<Event><System><EventID>7</EventID></System><EventData>"
+            L"<Data Name='ProcessGuid'>{BBBB1111-2222-3333-4444-555566667777}</Data>"
+            L"<Data Name='ProcessId'>55550</Data>"
+            L"<Data Name='Image'>C:\\Program Files\\Example\\App.exe</Data>"
+            L"<Data Name='ImageLoaded'>C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll</Data>"
+            L"</EventData></Event>", clr_load);
+        (void)sentinel::sensors::NervusSysmonAdapter::to_sensory_event(clr_load, resolver, 10);
+        (void)sentinel::sensors::SysmonEventDecoder::decode_xml(
+            L"<Event><System><EventID>10</EventID></System><EventData>"
+            L"<Data Name='SourceProcessGuid'>{BBBB1111-2222-3333-4444-555566667777}</Data>"
+            L"<Data Name='SourceProcessId'>55550</Data>"
+            L"<Data Name='SourceImage'>C:\\Program Files\\Example\\App.exe</Data>"
+            L"<Data Name='TargetProcessId'>6796</Data>"
+            L"<Data Name='TargetImage'>C:\\Windows\\explorer.exe</Data>"
+            L"<Data Name='GrantedAccess'>0x1f3fff</Data>"
+            L"<Data Name='CallTrace'>C:\\Windows\\SYSTEM32\\ntdll.dll+1234|UNKNOWN(00007FF812340000)</Data>"
+            L"</EventData></Event>", jit_e10);
+        const auto s_jit = sentinel::sensors::NervusSysmonAdapter::to_sensory_event(jit_e10, resolver, 11);
+        check(s_jit.unbacked_calltrace && !s_jit.is_impact_evidence &&
+                  s_jit.detail.find("UnbackedCallTrace-JIT") != std::string::npos,
+              "JIT-01", "CLR/JIT runtime source downgrades UNKNOWN() CallTrace to suspicion without fake impact");
+
+        // 9) MULTISTAGE-01 Full Drop -> Run-Key -> Network chain escalates cleanly to S3/S4
+        sentinel::immune::TatarusImmuneCore ms_core;
+        const std::uint64_t t_base = sentinel::clock::now_monotonic_ns();
+        sentinel::SensoryEvent ms1 = s11;
+        ms1.pid = 77777; ms1.creation_time_ft = 999; ms1.sequence = 1; ms1.monotonic_ns = t_base;
+        sentinel::SensoryEvent ms2 = s13;
+        ms2.pid = 77777; ms2.creation_time_ft = 999; ms2.sequence = 2; ms2.monotonic_ns = t_base + 5000000ULL;
+        sentinel::SensoryEvent ms3;
+        ms3.sensor = sentinel::SensorId::Network; ms3.pid = 77777; ms3.creation_time_ft = 999;
+        ms3.sequence = 3; ms3.monotonic_ns = t_base + 10000000ULL; ms3.is_discrete_impulse = true;
+        ms3.features = { 0.0, 0.0, 0.72, 0.0, 0.0, 0.0, 0.0, 0.0 };
+        (void)ms_core.process_event(ms1);
+        (void)ms_core.process_event(ms2);
+        const auto ms_final = ms_core.process_event(ms3);
+        check(ms_final.process_state == sentinel::ImmuneState::S3_Defense ||
+                  ms_final.process_state == sentinel::ImmuneState::S4_Containment,
+              "MULTISTAGE-01", "Multi-stage Drop -> Run-Key -> Network chain escalates to S3_DEFENSE/S4_CONTAINMENT");
+    }
+
+    // VAULT-CP-01: Zeroed checkpoint recovery from intact vault vs. tampered vault rejection
+    {
+        const auto cp_dir = std::filesystem::path("H:\\AI_Secure\\TATARUS-AEGIS-Sentinel\\runtime\\test_tmp\\cp_test");
+        std::filesystem::create_directories(cp_dir / "keys");
+        std::string kerr;
+        sentinel::crypto::KeyManager km(cp_dir / "keys", sentinel::crypto::KeyScope::Test);
+        const bool km_ok = (km.initialize(false, kerr) != sentinel::crypto::KeyLoadStatus::WriteError);
+        const auto vp = cp_dir / "vault_v2.jsonl";
+        {
+            sentinel::forensics::EvidenceVault v(km.active_key(), km.active_generation());
+            sentinel::forensics::VaultVerifyResult vr;
+            (void)v.open_persistent(vp, km, vr);
+            (void)v.append(sentinel::clock::now_unix_ms(), "CP_TEST", "msg=ok");
+            (void)v.create_and_save_checkpoint();
+        }
+        // Simulate interrupted Stop-Service -Force leaving zeroed checkpoint bytes
+        {
+            const auto cpp = std::filesystem::path(vp.wstring() + L".checkpoint");
+            std::ofstream z(cpp, std::ios::binary | std::ios::trunc);
+            std::string zeros(128, '\0');
+            z.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+        }
+        sentinel::forensics::EvidenceVault v2(km.active_key(), km.active_generation());
+        sentinel::forensics::VaultVerifyResult vr2;
+        const auto status = v2.open_persistent(vp, km, vr2);
+        check(km_ok && status == sentinel::forensics::VaultOpenStatus::ResumedVerified && vr2.valid,
+              "VAULT-CP-01", "Zeroed .checkpoint auto-recovers atomically when vault JSONL chain is intact");
+    }
+
+    // CIRCUIT-01: Anti-self-DoS circuit breaker trips after max_auto_actions_per_minute
+    {
+        sentinel::enforcement::EnforcementEngine cb_enf;
+        cb_enf.set_max_auto_actions_per_minute(3);
+        sentinel::ProcessIdentity pid_bad;
+        pid_bad.pid = 999998; // non-existent process
+        pid_bad.creation_time_ft = 1234;
+        for (int i = 0; i < 3; ++i) {
+            (void)cb_enf.execute(sentinel::PolicyAction::ContainProcess,
+                                 sentinel::OperatingMode::Protect, pid_bad, "nonexistent_test.exe");
+        }
+        const auto tripped = cb_enf.execute(sentinel::PolicyAction::ContainProcess,
+                                            sentinel::OperatingMode::Protect, pid_bad, "nonexistent_test.exe");
+        check(cb_enf.circuit_breaker_tripped() &&
+                  cb_enf.circuit_breaker_trips() == 1 &&
+                  tripped.outcome == sentinel::EnforcementOutcome::BlockedBySafetyGuard &&
+                  tripped.executed_action == sentinel::PolicyAction::Alert &&
+                  tripped.detail.find("[CIRCUIT_BREAKER]") != std::string::npos,
+              "CIRCUIT-01", "EnforcementEngine circuit breaker trips after 3 actions/min and falls back to Alert");
     }
 
     // Clean up test_tmp

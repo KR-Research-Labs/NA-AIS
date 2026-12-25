@@ -179,10 +179,35 @@ VaultOpenStatus EvidenceVault::open_persistent(const std::filesystem::path& vaul
         return VaultOpenStatus::CorruptedPreserved;
     }
 
-    // Verify checkpoint to detect silent truncation or rollback!
+    // Verify checkpoint to detect silent truncation or rollback.
+    // If ONLY the checkpoint file was zeroed/interrupted (e.g., hard Stop-Service -Force) while
+    // the actual JSONL hash/HMAC chain above verified 100% intact, rebuild the checkpoint atomically
+    // instead of locking out the service!
     if (std::filesystem::exists(checkpoint_path_, ec)) {
         VaultCheckpoint cp{};
         if (!verify_checkpoint_file(checkpoint_path_, keys, cp)) {
+            bool all_zero = false;
+            std::ifstream cin(checkpoint_path_, std::ios::binary);
+            if (cin.is_open()) {
+                std::string raw((std::istreambuf_iterator<char>(cin)), std::istreambuf_iterator<char>());
+                all_zero = raw.empty();
+                if (!raw.empty()) {
+                    all_zero = true;
+                    for (unsigned char ch : raw) {
+                        if (ch != 0 && ch != ' ' && ch != '\r' && ch != '\n') {
+                            all_zero = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (all_zero && verify_out.valid) {
+                record_count_ = verify_out.records_checked;
+                next_seq_ = verify_out.last_sequence + 1;
+                head_hash_hex_ = verify_out.last_hash_hex;
+                (void)save_checkpoint_locked();
+                return VaultOpenStatus::ResumedVerified;
+            }
             verify_out.valid = false;
             verify_out.first_error = "Authenticated checkpoint file invalid or tampered";
             recovery_locked_ = true;
@@ -406,18 +431,33 @@ bool EvidenceVault::save_checkpoint_locked() const {
         mac);
     cp.checkpoint_hmac_hex = crypto::to_hex(mac);
 
-    const auto tmp = checkpoint_path_.string() + ".tmp";
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) return false;
-    out << "{\"seq\":" << cp.sequence
-        << ",\"kgen\":" << cp.key_generation
-        << ",\"ts\":" << cp.timestamp_unix_ms
-        << ",\"head\":\"" << cp.head_hash_hex
-        << "\",\"hmac\":\"" << cp.checkpoint_hmac_hex << "\"}\n";
-    out.close();
-    std::error_code ec;
-    std::filesystem::rename(tmp, checkpoint_path_, ec);
-    return !ec;
+    const std::string cp_json = "{\"seq\":" + std::to_string(cp.sequence) +
+                                ",\"kgen\":" + std::to_string(cp.key_generation) +
+                                ",\"ts\":" + std::to_string(cp.timestamp_unix_ms) +
+                                ",\"head\":\"" + cp.head_hash_hex +
+                                "\",\"hmac\":\"" + cp.checkpoint_hmac_hex + "\"}\n";
+    const std::filesystem::path tmp_path(checkpoint_path_.wstring() + L".tmp");
+    HANDLE h = CreateFileW(
+        tmp_path.c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const BOOL wok = WriteFile(h, cp_json.data(), static_cast<DWORD>(cp_json.size()), &written, nullptr);
+    const BOOL fok = wok ? FlushFileBuffers(h) : FALSE;
+    CloseHandle(h);
+    if (!wok || !fok || written != cp_json.size()) {
+        std::error_code ec;
+        std::filesystem::remove(tmp_path, ec);
+        return false;
+    }
+    return MoveFileExW(tmp_path.c_str(),
+                       checkpoint_path_.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
 }
 
 VaultCheckpoint EvidenceVault::create_and_save_checkpoint(bool* saved_ok) const {

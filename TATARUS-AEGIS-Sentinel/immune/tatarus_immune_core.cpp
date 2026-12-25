@@ -232,9 +232,16 @@ TatarusTelemetry TatarusImmuneCore::process_event(const SensoryEvent& ev) {
     // 7) Update process-scoped, session-scoped, network-scoped, and global ThreatLoads
     const double neural_boost = std::clamp(motor_attention, 0.0, 1.0) * (enable_snn ? 0.14 : 0.0) +
                                 std::clamp(nervus_sym, 0.0, 1.0) * (enable_nervus ? 0.14 : 0.0);
-    const double p_raw = std::clamp(p_max * 0.56 + p_mean * 0.26 + neural_boost, 0.0, 1.0);
+    // Genuine multi-domain kill-chain synergy (e.g., Drop + Persistence + Network on the same PID)
+    // raises threat load without letting single-domain bursts escalate.
+    const std::size_t p_domains = pstate.active_domain_count(0.12);
+    const double multi_domain_bonus = (p_domains >= 3) ? 0.42 : ((p_domains == 2 && pstate.has_impact_evidence) ? 0.22 : 0.0);
+    const double p_raw = std::clamp(p_max * 0.56 + p_mean * 0.26 + neural_boost + multi_domain_bonus, 0.0, 1.0);
     const double p_a = std::max(alpha_dt(dt_sec, tau_seconds), ev.is_discrete_impulse ? 0.35 : 0.10);
     pstate.threat_load = std::clamp(pstate.threat_load + p_a * (p_raw - pstate.threat_load), 0.0, 1.0);
+    if (p_domains >= 3 && pstate.has_impact_evidence) {
+        pstate.threat_load = std::max(pstate.threat_load, 0.65);
+    }
     if (ev.hard_rule_match) pstate.threat_load = std::max(pstate.threat_load, 0.95);
 
     sstate.threat_load = std::clamp(sstate.threat_load * 0.8 + (s_max * 0.6 + s_mean * 0.4) * 0.2, 0.0, 1.0);

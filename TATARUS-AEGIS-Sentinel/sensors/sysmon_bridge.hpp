@@ -53,24 +53,38 @@ public:
     [[nodiscard]] static bool decode_xml(const std::wstring& xml, SysmonEvent& out) noexcept;
 };
 
-// 2. Correlates Sysmon ProcessGuid <-> (PID, FILETIME creation_time_ft, image_path)
+// 2. Correlates Sysmon ProcessGuid <-> (PID, FILETIME, image_path, SHA-256, Authenticode trust, CLR/JIT state)
 class ProcessIdentityResolver final {
 public:
     struct CachedIdentity final {
         std::uint32_t pid = 0;
         std::uint64_t creation_time_ft = 0;
         std::string image_path;
+        std::string sha256_hex;
+        bool is_signed = false;
+        bool signature_valid = false;
+        bool trusted_publisher = false;
+        TrustStatus trust_status = TrustStatus::Unknown;
+        bool jit_runtime_loaded = false; // True when clr.dll / coreclr.dll / mscorwks.dll loaded
     };
 
     void record_from_eid1(const SysmonEvent& ev);
+    void mark_jit_runtime(const std::string& guid, std::uint32_t pid) noexcept;
     [[nodiscard]] CachedIdentity resolve(const std::string& guid, std::uint32_t pid, const std::string& fallback_image);
     void forget_guid(const std::string& guid);
 
 private:
     static std::uint64_t query_live_creation_time_ft(std::uint32_t pid) noexcept;
+    static bool query_authenticode_offline(const std::string& path_utf8,
+                                           bool& is_signed,
+                                           bool& sig_valid,
+                                           bool& trusted_pub) noexcept;
+    static std::string extract_sha256_from_hashes(const std::string& hashes) noexcept;
     std::mutex mu_;
     std::unordered_map<std::string, CachedIdentity> by_guid_;
     std::unordered_map<std::uint32_t, std::uint64_t> by_pid_;
+    std::unordered_map<std::string, std::tuple<bool, bool, bool, std::string>> path_trust_cache_;
+    std::unordered_map<std::uint32_t, bool> pid_jit_cache_;
 };
 
 // 3. Converts decoded SysmonEvent into NERVUS-compatible SensoryEvent (NO hard rule overrides!)

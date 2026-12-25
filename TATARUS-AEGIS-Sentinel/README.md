@@ -100,10 +100,10 @@ All measurements were produced on **Windows 11 x64** and **Windows 11 ↔ Ubuntu
 - **Noisy Benign Controls:** `0 / 3` false positives across `CTRL-01`, `CTRL-02` (DLL + RDP enum), and `CTRL-03` (USB enum + self-APC).
 - **Cross-OS Payload Integrity:** `6 / 6` transfers verified on Ubuntu WSL 2 via exact nonce + SHA-256.
 - **Automated Test Suites (`v1.6.0`, updated `2026-12-25`):**
-  - `sentinel_tests.exe`: **35 / 35 PASS** (incl. OpenCL RX 6500M `gfx1034`, `diff = 6.5603e-09`, plus `IMPACT-01`, `IMPACT-02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`)
+  - `sentinel_tests.exe`: **40 / 40 PASS** (incl. OpenCL RX 6500M `gfx1034`, `diff = 6.5603e-09`, plus `IMPACT-01/02`, `SYSMON-01a/b`, `SYSMON-02`, `SAFE-01`, `REG-01`, `TRUST-01`, `JIT-01`, `MULTISTAGE-01`, `VAULT-CP-01`, `CIRCUIT-01`)
   - `sentinel_vi_suite.exe`: **12 / 12 PASS** (100 restarts, 10,001 events, key rotation, 4×250 parallel vault writes)
   - `sentinel_real_e2e.exe` & `sentinel_collector.exe --self-test`: **PASS**
-  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.23 MB`, SHA-256 `6a2497d983a1e894aff3c8f44b7db60aab5e441ed7e411a676197bb14c76b8eb`)
+  - **MSI (`Observe` default):** `release/TATARUS-AEGIS-Sentinel-1.6.0-x64.msi` (`1.24 MB`, SHA-256 `d63641df15f45f2c3bdabea9fad3e87804c7a7c350c73c9dafe075f435090952`)
 
 ---
 
