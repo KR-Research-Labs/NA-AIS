@@ -74,7 +74,7 @@ struct LiveView final {
     struct SensorLine { std::string name, health, events, note; };
     struct AlertCandidate {
         std::uint64_t id = 0;
-        std::string kind, state, process, authorized, risk, summary;
+        std::string kind, state, process, pid, authorized, risk, summary;
     };
     std::vector<SensorLine> sensors;
     std::vector<std::string> recent_summaries;
@@ -295,12 +295,14 @@ void load_live_state() {
             const std::string kind = find_val(obj, "kind", true);
             const std::string state = find_val(obj, "state", true);
             const std::string proc = find_val(obj, "process", true);
+            const std::string pid = find_val(obj, "pid", false);
             const std::string auth = find_val(obj, "authorized", true);
             const std::string risk = find_val(obj, "risk", false);
             const std::string sum = find_val(obj, "summary", true);
+            const std::string proc_label = proc + (!pid.empty() && pid != "0" ? (" (PID " + pid + ")") : "");
             next.recent_summaries.push_back(
-                "[" + state + "] " + proc + " | " + kind + " | risk=" + risk);
-            next.alerts.push_back({ aid, kind, state, proc, auth, risk, sum });
+                "[" + state + "] " + proc_label + " | " + kind + " | risk=" + risk);
+            next.alerts.push_back({ aid, kind, state, proc, pid, auth, risk, sum });
             cur = line_end + 1;
         }
     }
@@ -351,15 +353,16 @@ void load_live_state() {
             }
             g_last_proc_toast_ms[a.process] = now_tick;
         }
+        const std::string proc_label = a.process + (!a.pid.empty() && a.pid != "0" ? (" (PID " + a.pid + ")") : "");
         if (is_confirmed) {
             show_tray_alert(
                 g_german ? L"TATARUS AEGIS — Bedrohung / Regelverstoß" : L"TATARUS AEGIS — Threat / Rule Violation",
-                widen(a.process + " | " + a.authorized + " | risk=" + a.risk),
+                widen(proc_label + " | " + a.authorized + " | risk=" + a.risk),
                 NIIF_ERROR);
         } else {
             show_tray_alert(
                 g_german ? L"TATARUS AEGIS — Erhöhtes Risiko" : L"TATARUS AEGIS — Elevated Risk",
-                widen(a.process + " | " + a.state + " | risk=" + a.risk),
+                widen(proc_label + " | " + a.state + " | risk=" + a.risk),
                 NIIF_WARNING);
         }
     }
@@ -509,7 +512,7 @@ void paint_dashboard(HWND hwnd, HDC hdc) {
     int row = 0;
     for (std::size_t i = start_idx; i < g_view.recent_summaries.size(); ++i, ++row) {
         const std::wstring s = widen(g_view.recent_summaries[i]);
-        TextOutW(hdc, 34, 552 + row * 19, s.c_str(), static_cast<int>(std::min<std::size_t>(s.size(), 110)));
+        TextOutW(hdc, 34, 552 + row * 19, s.c_str(), static_cast<int>(std::min<std::size_t>(s.size(), 125)));
     }
 
     DeleteObject(f_head);
